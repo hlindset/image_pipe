@@ -10,9 +10,13 @@ defmodule ImagePipe.Security.Signature do
   # Configuration validation decodes and redacts the ordered signing keys. `sign/2` uses the
   # first; verification tries each with `:crypto.hash_equals/2` and
   # returns the matching index, exposed as `:sig_key_index` telemetry for key rotation.
+  #
+  # `sign/2` truncates the MAC to `:signature_bytes`. Verification accepts any
+  # truncation from `:signature_bytes` up to the full 32 bytes, so lowering the
+  # setting keeps URLs signed at a longer length valid.
   @moduledoc false
 
-  @signature_size 43
+  @mac_bytes 32
 
   @type config :: keyword()
 
@@ -28,15 +32,15 @@ defmodule ImagePipe.Security.Signature do
           | {:error, :missing_signature | :invalid_signature | :signature_without_keys}
   def verify(sig_segment, signed_path, config) do
     keys = raw_keys(config)
-    do_verify(keys, sig_segment, signed_path)
+    do_verify(keys, sig_segment, signed_path, config)
   end
 
-  defp do_verify([], nil, _signed_path), do: {:ok, nil}
-  defp do_verify([], _sig_segment, _signed_path), do: {:error, :signature_without_keys}
-  defp do_verify([_ | _], nil, _signed_path), do: {:error, :missing_signature}
+  defp do_verify([], nil, _signed_path, _config), do: {:ok, nil}
+  defp do_verify([], _sig_segment, _signed_path, _config), do: {:error, :signature_without_keys}
+  defp do_verify([_ | _], nil, _signed_path, _config), do: {:error, :missing_signature}
 
-  defp do_verify(keys, sig_segment, signed_path) do
-    case decode_signature(sig_segment) do
+  defp do_verify(keys, sig_segment, signed_path, config) do
+    case decode_signature(sig_segment, Keyword.fetch!(config, :signature_bytes)) do
       {:ok, decoded} ->
         case matching_key_index(decoded, signed_path, keys) do
           nil -> {:error, :invalid_signature}
@@ -58,6 +62,7 @@ defmodule ImagePipe.Security.Signature do
 
     first_key
     |> mac_for(path)
+    |> binary_part(0, Keyword.fetch!(config, :signature_bytes))
     |> Base.url_encode64(padding: false)
   end
 
@@ -70,23 +75,22 @@ defmodule ImagePipe.Security.Signature do
   # -- signature decode/encode -----------------------------------------------
 
   # Base64url decoding ignores the two unused bits of the last character, so
-  # re-encode and require the exact spelling: one MAC has one valid signature.
-  defp decode_signature(sig) when byte_size(sig) == @signature_size do
-    with {:ok, decoded} <- Base.url_decode64(sig, padding: false),
+  # re-encode and require the exact spelling: one valid signature per length.
+  defp decode_signature(sig, min_bytes) do
+    with {:ok, decoded} when byte_size(decoded) in min_bytes..@mac_bytes//1 <-
+           Base.url_decode64(sig, padding: false),
          ^sig <- Base.url_encode64(decoded, padding: false) do
       {:ok, decoded}
     else
-      _non_canonical -> :error
+      _invalid -> :error
     end
   end
-
-  defp decode_signature(_sig), do: :error
 
   defp matching_key_index(decoded_signature, signed_path, keys) do
     keys
     |> Enum.with_index()
     |> Enum.find_value(fn {key, index} ->
-      expected = mac_for(key, signed_path)
+      expected = key |> mac_for(signed_path) |> binary_part(0, byte_size(decoded_signature))
 
       if :crypto.hash_equals(decoded_signature, expected) do
         index

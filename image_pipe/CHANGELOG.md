@@ -5,6 +5,14 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The new `signature_bytes` option for `ImagePipe` sets the shortest
+  signature the instance accepts and the length of the signatures
+  `ImagePipe.url_config/1` produces, from 16 to 32 bytes (default 32).
+  Signatures of any length from the setting up to 32 bytes verify, so
+  lowering it keeps existing URLs working.
+
 ## [0.7.0] - 2026-11-12
 
 ### Added

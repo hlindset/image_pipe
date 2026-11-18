@@ -31,6 +31,17 @@ defmodule ImagePipe.Security do
                       decrypts `enc/` sources regardless of this option.
                       """
                     ],
+                    signature_bytes: [
+                      type: {:in, 16..32},
+                      default: 32,
+                      type_doc: "integer from 16 to 32",
+                      doc: """
+                      How many bytes of the HMAC-SHA256 a generated signature carries:
+                      43 base64url characters at 32, 22 at 16. A server accepts
+                      signatures from its own `signature_bytes` up to 32 bytes, so
+                      lowering it leaves URLs signed at a longer length working.
+                      """
+                    ],
                     source_encryption_keys: [
                       type: {:list, :string},
                       default: [],
@@ -98,7 +109,13 @@ defmodule ImagePipe.Security do
       {:ok, encryption} ->
         validate!(keys, encryption)
         validate_generation!(encrypt_source, encryption)
-        {[keys: keys, source_encryption: encryption, encrypt_source: encrypt_source], options}
+
+        {[
+           keys: keys,
+           signature_bytes: Keyword.fetch!(security, :signature_bytes),
+           source_encryption: encryption,
+           encrypt_source: encrypt_source
+         ], options}
 
       {:error, message} ->
         raise ArgumentError, message

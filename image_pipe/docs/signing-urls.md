@@ -126,6 +126,48 @@ curl -s -w "\n%{http_code}\n" "https://img.example.com/images/sig=Sr0wHrHp…/w=
 # 403
 ```
 
+## Shorten signatures
+
+A signature is 43 characters by default: the full 32-byte HMAC, written in
+base64url. Set `signature_bytes` to a number from 16 to 32 to keep only that
+many bytes of it. With `16`, a signature is 22 characters, and guessing one
+takes about 2<sup>128</sup> requests to the server.
+
+The server accepts a signature of any length from `signature_bytes` up to 32
+bytes. Lower the server's value first, then the builder's, so URLs signed at
+the old length keep working:
+
+<!-- tabs-open -->
+
+### image_pipe_server
+
+```sh
+IPS_URL__SIGNATURE_BYTES=16
+```
+
+### Plug
+
+```elixir
+# lib/my_app/application.ex
+{ImagePipe,
+ name: MyApp.Images,
+ keys: [System.fetch_env!("IMAGE_PIPE_SIGNING_KEY")],
+ signature_bytes: 16,
+ sources: [...]}
+```
+
+<!-- tabs-close -->
+
+In an app that serves its own URLs, `ImagePipe.url_config(MyApp.Images)`
+picks up the same value, so this is one change. An application that builds
+URLs for a separate server passes `signature_bytes: 16` to
+`ImagePipe.URL.config/1` as well.
+
+To raise the value, raise the builder's first. Raise the server's once URLs
+with shorter signatures are out of use, since the server answers those with
+`403`. In an app that serves its own URLs, raising the one setting breaks the
+shorter URLs already issued.
+
 ## Rotate the key
 
 During the switch, both lists hold the old and the new key:

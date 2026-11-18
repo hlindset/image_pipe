@@ -39,7 +39,10 @@ defmodule ImagePipeServer.Config.Reference do
         "Without `keys`, the server doesn't start unless `allow_unsigned = true`. That " <>
         "setting lets the server answer URLs without a signature, and the server logs a " <>
         "warning at startup. Set it only for a server that nothing outside a private " <>
-        "network can reach. `client_presets` names presets from `[processing] presets` " <>
+        "network can reach. `signature_bytes` is the shortest signature the server " <>
+        "accepts, in bytes. See " <>
+        "[shortening signatures](../../image_pipe/docs/signing-urls.md#shorten-signatures). " <>
+        "`client_presets` names presets from `[processing] presets` " <>
         "that a client may add to a signed URL without a new signature. Listing a " <>
         "pipeline preset, one with several groups, stops the server at startup. See " <>
         "[letting clients choose a preset](../../image_pipe/docs/signing-urls.md#let-clients-choose-a-preset).",
