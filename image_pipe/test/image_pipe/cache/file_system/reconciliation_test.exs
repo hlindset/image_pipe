@@ -99,6 +99,82 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
     end
   end
 
+  describe "out of space" do
+    setup ctx do
+      Enum.each(1..10, &seed_entry(key(&1), "body", ctx.root))
+      attach_batches(ctx.prefix, self(), false)
+      :ok
+    end
+
+    test "lowers the cap a tenth below the stored bytes and evicts to it", ctx do
+      pid = start_cache(opts(ctx.root, ctx.prefix, 1_000_000), 64)
+      assert :ok = Admission.await_scan(pid)
+      event = ctx.prefix ++ [:cache, :cap, :lowered]
+      parent = self()
+      handler = {__MODULE__, :cap, ctx.prefix}
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          event,
+          fn _, measurements, meta, _ ->
+            send(parent, {:cap_lowered, measurements, meta})
+          end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      Admission.out_of_space(pid)
+
+      stored = 10 * Policy.charged_bytes(4)
+
+      assert_receive {:cap_lowered,
+                      %{
+                        max_bytes: max_bytes,
+                        previous_max_bytes: 1_000_000,
+                        stored_bytes: ^stored
+                      }, %{pool: :output}}
+
+      assert max_bytes == 9 * Policy.charged_bytes(4)
+      assert_receive {:out_of_space_eviction, ^pid, 1}
+      assert %{bytes: bytes, max_bytes: max_bytes} = Admission.usage(pid, 1_000)
+      assert max_bytes == 9 * Policy.charged_bytes(4)
+      assert bytes == max_bytes
+      assert length(Path.wildcard(Path.join(ctx.root, "**/*.body"))) == 9
+    end
+
+    test "lowers the cap again only after the cooldown", ctx do
+      opts = opts(ctx.root, ctx.prefix, 1_000_000) ++ [out_of_space_cooldown_ms: 60_000]
+      pid = start_cache(opts, 64)
+      assert :ok = Admission.await_scan(pid)
+
+      Admission.out_of_space(pid)
+      assert_receive {:out_of_space_eviction, ^pid, 1}
+      Admission.out_of_space(pid)
+      _ = :sys.get_state(pid)
+      _ = :sys.get_state(pid)
+
+      assert %{max_bytes: max_bytes} = Admission.usage(pid, 1_000)
+      assert max_bytes == 9 * Policy.charged_bytes(4)
+      refute_received {:out_of_space_eviction, ^pid, _count}
+    end
+
+    test "lowers the cap at each report once the cooldown is over", ctx do
+      opts = opts(ctx.root, ctx.prefix, 1_000_000) ++ [out_of_space_cooldown_ms: 0]
+      pid = start_cache(opts, 64)
+      assert :ok = Admission.await_scan(pid)
+
+      Admission.out_of_space(pid)
+      assert_receive {:out_of_space_eviction, ^pid, 1}
+      Admission.out_of_space(pid)
+      assert_receive {:out_of_space_eviction, ^pid, 1}
+
+      assert %{bytes: bytes} = Admission.usage(pid, 1_000)
+      assert bytes == 8 * Policy.charged_bytes(4)
+    end
+  end
+
   defp attach_batches(prefix, parent, hold?) do
     gate = :atomics.new(1, [])
 
@@ -121,6 +197,9 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
 
           _, %{count: count}, %{trigger: :admission}, _ ->
             send(parent, {:admission_eviction, self(), count})
+
+          _, %{count: count}, %{trigger: :out_of_space}, _ ->
+            send(parent, {:out_of_space_eviction, self(), count})
         end,
         nil
       )

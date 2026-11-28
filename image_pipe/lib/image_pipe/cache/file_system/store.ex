@@ -194,7 +194,8 @@ defmodule ImagePipe.Cache.FileSystem.Store do
          {:ok, body_io} <-
            in_partition(paths, fn ->
              :file.open(temp_body_path, [:write, :binary, :exclusive, :raw])
-           end) do
+           end)
+           |> report_full(opts) do
       {:ok,
        %{
          paths: paths,
@@ -208,7 +209,7 @@ defmodule ImagePipe.Cache.FileSystem.Store do
     end
   end
 
-  def write_chunk(state, chunk, _opts) when is_binary(chunk) do
+  def write_chunk(state, chunk, opts) when is_binary(chunk) do
     case :file.write(state.body_io, chunk) do
       :ok ->
         {:ok,
@@ -218,7 +219,8 @@ defmodule ImagePipe.Cache.FileSystem.Store do
              hash_context: :crypto.hash_update(state.hash_context, chunk)
          }}
 
-      {:error, reason} ->
+      {:error, reason} = error ->
+        report_full(error, opts)
         {:error, reason, state}
     end
   end
@@ -271,9 +273,24 @@ defmodule ImagePipe.Cache.FileSystem.Store do
 
       {:error, reason, prepared} ->
         cleanup_sink_state(prepared)
+        if full?(reason), do: Admission.out_of_space(pid)
         {:error, reason}
     end
   end
+
+  # A full disk is reported to Admission, which evicts to make room (see
+  # Admission.out_of_space/1). Passes `result` through.
+  defp report_full({:error, reason} = result, opts) do
+    with true <- full?(reason),
+         {:ok, pid} <- lookup_admission(opts),
+         do: Admission.out_of_space(pid)
+
+    result
+  end
+
+  defp report_full(result, _opts), do: result
+
+  defp full?(reason), do: reason in [:enospc, :edquot]
 
   # Admission owns the prepared files once the commit is sent, and publishes or
   # removes them even after this call times out. They are left here only when

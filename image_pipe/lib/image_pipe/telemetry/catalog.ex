@@ -67,6 +67,10 @@ defmodule ImagePipe.Telemetry.Catalog do
     {[:cache, :coordination], :oneshot, :cache},
     {[:cache, :stage], :oneshot, :cache},
     {[:cache, :eviction, :stop], :oneshot, :cache},
+    # Admission logs its own warning when it lowers the cap, so the Logger
+    # skips this one. It fires outside any request span, so the tracer drops
+    # it too, and only the host's own handlers see it.
+    {[:cache, :cap, :lowered], :oneshot, :cache, :trace_only},
     {[:output, :negotiate], :span, :output},
     {[:output, :terminal], :span, :output},
     {[:output, :clamp], :oneshot, :output},

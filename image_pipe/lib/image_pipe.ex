@@ -338,7 +338,9 @@ defmodule ImagePipe do
   Every other entry has `available: true`, `refused: false`, and these:
 
     * `:bytes` and `:entries` - what the cache stores now.
-    * `:max_bytes` - the cache's `max_size_bytes`.
+    * `:max_bytes` - the cache's `max_size_bytes`, or the lower cap it set
+      after a write found the disk full (see
+      [Eviction and startup scan](cache.md#eviction-and-startup-scan)).
     * `:counting?` - `true` until the cache has counted the entries an
       earlier run left on disk. Until then, `:bytes` and `:entries` leave
       out the ones it hasn't reached.

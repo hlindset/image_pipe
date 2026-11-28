@@ -71,6 +71,13 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
       scan_waiters: [],
       reconciling?: false,
       reconcile_waiters: [],
+      # What the running reconciliation evicts for, as the eviction events'
+      # trigger.
+      reconcile_trigger: :startup,
+      # A write that ran out of space lowers the cap, at most once per
+      # cooldown, since writes still in flight fail too.
+      out_of_space_cooldown_ms: 30_000,
+      lowered_at: nil,
       # Odds of random admission (see random_admit?/2). State rather than a
       # module attribute so tests can make the draw deterministic.
       random_admission_one_in: 128
@@ -131,6 +138,7 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
       doorkeeper: Doorkeeper.new(doorkeeper_cardinality, doorkeeper_fpr),
       telemetry_prefix: Keyword.get(opts, :telemetry_prefix, Telemetry.default_prefix()),
       pool: :output,
+      out_of_space_cooldown_ms: Keyword.get(opts, :out_of_space_cooldown_ms, 30_000),
       # Only the GenServer writes; :protected permits cross-process inspection.
       entries: :ets.new(:entries, [:ordered_set, :protected]),
       scan_changes: :ets.new(:scan_changes, [:set, :private])
@@ -270,8 +278,27 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
   def keep_body(server, key_hash, epoch, bytes),
     do: GenServer.cast(server, {:keep_body, key_hash, epoch, bytes})
 
+  @doc """
+  Reports that a write failed because the disk is full, for example when it
+  ran out of inodes or holds files the cache doesn't count. Admission lowers
+  its cap to a tenth below the stored bytes and evicts to it, unless the
+  startup scan hasn't finished, an eviction is running, or it lowered the
+  cap within the cooldown. The lowered cap lasts until Admission restarts.
+  """
+  def out_of_space(server), do: GenServer.cast(server, :out_of_space)
+
   @impl true
   def handle_cast({:miss, key_hash}, state), do: {:noreply, sighting(state, key_hash)}
+
+  # Ignored until the startup scan has counted the entries, while a
+  # reconciliation runs, when nothing is stored, and within the cooldown of
+  # the last lowering.
+  def handle_cast(:out_of_space, state) do
+    if state.scan_complete? and not state.reconciling? and state.stored_bytes > 0 and
+         cooled_down?(state),
+       do: {:noreply, lower_cap(state)},
+       else: {:noreply, state}
+  end
 
   def handle_cast({:keep_body, key_hash, epoch, bytes}, state) do
     Memo.keep_body(state.root, key_hash, epoch, bytes)
@@ -710,6 +737,42 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
   defp scan_changed?(%{scan_changes: nil}, _key), do: false
   defp scan_changed?(state, key), do: :ets.member(state.scan_changes, key)
 
+  defp cooled_down?(%{lowered_at: nil}), do: true
+
+  defp cooled_down?(state),
+    do: System.monotonic_time(:millisecond) - state.lowered_at >= state.out_of_space_cooldown_ms
+
+  defp lower_cap(state) do
+    cap = min(state.stored_bytes - div(state.stored_bytes, 10), state.max_size_bytes)
+
+    require Logger
+
+    Logger.warning(
+      "cache: the disk under cache root #{state.root} is full with #{state.stored_bytes} " <>
+        "bytes stored. The cache evicts to #{cap} bytes and keeps that cap until the " <>
+        "cache process restarts."
+    )
+
+    Telemetry.execute(
+      tel_opts(state),
+      [:cache, :cap, :lowered],
+      %{
+        max_bytes: cap,
+        previous_max_bytes: state.max_size_bytes,
+        stored_bytes: state.stored_bytes
+      },
+      %{pool: state.pool}
+    )
+
+    %{
+      state
+      | max_size_bytes: cap,
+        lowered_at: System.monotonic_time(:millisecond),
+        reconcile_trigger: :out_of_space
+    }
+    |> start_reconciliation()
+  end
+
   defp start_reconciliation(%{reconciling?: true} = state), do: state
 
   defp start_reconciliation(state) do
@@ -719,13 +782,13 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
 
   defp finish_reconciliation(state) do
     Enum.each(state.reconcile_waiters, &GenServer.reply(&1, :ok))
-    %{state | reconciling?: false, reconcile_waiters: []}
+    %{state | reconciling?: false, reconcile_waiters: [], reconcile_trigger: :startup}
   end
 
   # Evicts sampled lowest-scoring entries until the cache is at or under its
   # cap, at most `remaining` per batch.
   defp reconcile_batch(state, 0, victims) do
-    evict(state, victims, :startup)
+    evict(state, victims, state.reconcile_trigger)
     if over_cap?(state), do: {:more, state}, else: {:done, state}
   end
 
@@ -736,7 +799,7 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
       reconcile_batch(forget(state, victim.key_hash), remaining - 1, [victim | victims])
     else
       _under_cap_or_empty ->
-        evict(state, victims, :startup)
+        evict(state, victims, state.reconcile_trigger)
         {:done, state}
     end
   end

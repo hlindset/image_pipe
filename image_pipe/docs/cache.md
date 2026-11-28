@@ -375,6 +375,17 @@ expensive.
   it goes. If the cache is over the cap, for example after you lower
   `max_size_bytes`, it then evicts in batches until it's under, so requests
   can use the cache between batches.
+- A write that fails because the disk is full lowers the cap to a tenth
+  below the bytes stored, and the cache evicts to it in the same batches.
+  The disk can fill before the cache reaches `max_size_bytes` when it runs
+  out of inodes, since every entry takes two files, or when files the cache
+  doesn't count fill it. Each such write lowers the cap again, at most once
+  every 30 seconds, until writes fit. Writes that fail before the startup
+  scan has counted the entries, or while an eviction runs, don't lower it.
+- The cache logs a warning each time it lowers the cap. The lowered cap
+  holds until the [cache process](#cache-process-and-restarts) restarts.
+  While the process is available, `:max_bytes` in the
+  [usage](#usage-and-hit-rate) reports the lowered cap.
 
 A write that waits more than 5 seconds for the cache process is reported as
 a [cache write](telemetry-events.md#cache-write) error with

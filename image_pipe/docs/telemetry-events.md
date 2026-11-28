@@ -690,8 +690,23 @@ limit.
 - Measurements: `:count` (integer), entries evicted, and `:bytes`
   (integer), their total size.
 - Metadata: `:pool` (atom), and `:trigger` (atom): `:admission` for the
-  entries a write evicts to make room, or `:startup` for each batch the
-  startup scan evicts to get under a lowered cap.
+  entries a write evicts to make room, `:startup` for each batch the
+  startup scan evicts to get under a lowered cap, or `:out_of_space` for
+  each batch evicted after a write found the disk full.
+
+### `[:cache, :cap, :lowered]`
+
+One-shot. Emitted when a write finds the disk full and the cache lowers its
+size cap (see [Eviction and startup scan](cache.md#eviction-and-startup-scan)).
+The cache also logs a warning, so the default Logger doesn't log this event,
+even with `stages: true`.
+
+- Measurements:
+  - `:max_bytes` (integer): the lowered cap.
+  - `:previous_max_bytes` (integer): the cap before it.
+  - `:stored_bytes` (integer): the total size of stored bodies when the
+    write failed.
+- Metadata: `:pool` (atom).
 
 ## Transform events
 

@@ -25,6 +25,17 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Otherwise the earlier version never counts those entries against
   `max_size_bytes` and never deletes them.
 
+### Fixed
+
+- A file system cache whose disk filled before the cache reached
+  `max_size_bytes`, for example when the disk ran out of inodes, failed
+  every write with `enospc` and evicted nothing. A write that finds the disk
+  full now lowers the cap to a tenth below the stored bytes, and the cache
+  evicts to it. The cache logs a warning and emits the new
+  [`[:cache, :cap, :lowered]`](docs/telemetry-events.md#cache-cap-lowered)
+  event each time it lowers the cap. See
+  [Eviction and startup scan](docs/cache.md#eviction-and-startup-scan).
+
 ## [0.7.0] - 2026-11-12
 
 ### Added
