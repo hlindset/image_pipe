@@ -88,15 +88,15 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
 
   defp body_path(root, cache_key, body) do
     sha = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
-    Path.join([root, "aa", "aa", Store.body_filename(cache_key.hash, sha, byte_size(body), 0)])
+    Path.join([root, "aa", Store.body_filename(cache_key.hash, sha, byte_size(body), 0)])
   end
 
   defp meta_path(root, cache_key) do
-    Path.join([root, "aa", "aa", "#{cache_key.hash}.meta"])
+    Path.join([root, "aa", "#{cache_key.hash}.meta"])
   end
 
   # A distinct 64-char lowercase-hex key hash per index, partitioned across
-  # different AB/CD directories (unlike the fixed "aa/aa" helpers above).
+  # different directories (unlike the fixed "aa" helpers above).
   defp distinct_key(index) do
     hash = :crypto.hash(:sha256, "entry-#{index}") |> Base.encode16(case: :lower)
     key(hash)

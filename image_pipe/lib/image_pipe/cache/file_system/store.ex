@@ -365,7 +365,7 @@ defmodule ImagePipe.Cache.FileSystem.Store do
   defp validate_representative_cache_dir(validated_opts) do
     root = Keyword.fetch!(validated_opts, :root)
     # Probe the directory shape every cache key will use after hash partitioning.
-    validate_under_root(root, Path.join([root, "00", "00"]))
+    validate_under_root(root, Path.join(root, "00"))
   end
 
   defp validate_known_options(opts) do
@@ -605,8 +605,8 @@ defmodule ImagePipe.Cache.FileSystem.Store do
   def paths_from_hash(hash, opts) when is_binary(hash) and is_list(opts) do
     root = Keyword.fetch!(opts, :root)
 
-    with {:ok, {first_partition, second_partition}} <- partitions(hash) do
-      dir = Path.join([root, first_partition, second_partition])
+    with {:ok, partition} <- partition(hash) do
+      dir = Path.join(root, partition)
       meta_path = Path.join(dir, hash <> ".meta")
 
       with :ok <- checked_partition(root, dir) do
@@ -697,17 +697,13 @@ defmodule ImagePipe.Cache.FileSystem.Store do
     :ok
   end
 
-  defp partitions(hash) do
-    if hex64?(hash, :any) do
-      do_partitions(hash)
-    else
-      {:error, {:invalid_hash, hash}}
-    end
-  end
-
-  defp do_partitions(hash) do
-    <<first::binary-size(2), second::binary-size(2), _rest::binary>> = hash
-    {:ok, {first, second}}
+  # One directory level, named for the hash's first byte: 256 directories
+  # whatever the number of entries, since each directory takes an inode and
+  # a block that the cap doesn't count.
+  defp partition(hash) do
+    if hex64?(hash, :any),
+      do: {:ok, binary_part(hash, 0, 2)},
+      else: {:error, {:invalid_hash, hash}}
   end
 
   defp checked_partition(root, dir) do

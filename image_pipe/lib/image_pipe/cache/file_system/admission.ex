@@ -173,8 +173,8 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
         }
   def usage(server, timeout), do: GenServer.call(server, :usage, timeout)
 
-  # The sweep lists each partition once, a first-level group per task, and
-  # each task counts the entries in its partitions. So the entries are
+  # The sweep lists each partition once, one partition per task, and each
+  # task counts the entries in it. So the entries are
   # counted once every partition is swept, and the sweep's removals are
   # applied after that.
   defp scan_directory(state, admission_pid) do

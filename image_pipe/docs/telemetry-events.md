@@ -658,6 +658,8 @@ The default Logger logs a check that deleted nothing at `:debug`.
     writes and bodies no metadata named were deleted.
   - For the cache, `:unreadable` (integer): how many metadata files the cache
     can't read were deleted. Their bodies are counted in `:bodies`.
+  - For the cache, `:legacy` (integer): how many files of entries stored in
+    the two-level layout of ImagePipe 0.7.0 and earlier were deleted.
   - For `:staging`, `:staged` (integer): how many staged originals were
     deleted.
 

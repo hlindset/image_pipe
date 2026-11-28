@@ -284,6 +284,10 @@ an hour old:
   originals and spool files, when the `:image_pipe` application starts and
   every 24 hours after.
 
+Entries that ImagePipe 0.7.0 and earlier stored two directory levels down,
+such as `ab/cd/<hash>.meta` and its body, are deleted whatever their age by
+the startup scan after an upgrade.
+
 The cache records the metadata format it last checked in a
 `.metadata-version` file in `root`. It reads every metadata file only when
 that file is missing or names another format, as after an upgrade or a

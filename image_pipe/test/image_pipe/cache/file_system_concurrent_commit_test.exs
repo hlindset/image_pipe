@@ -144,7 +144,7 @@ defmodule ImagePipe.Cache.FileSystemConcurrentCommitTest do
     body = "replacement"
     sha = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
     body_filename = Store.body_filename(ctx.key.hash, sha, byte_size(body), 0)
-    body_path = Path.join([ctx.root, "aa", "aa", body_filename])
+    body_path = Path.join([ctx.root, "aa", body_filename])
     File.mkdir!(body_path)
 
     assert {:error, _} = put_entry(ctx.key, body, ctx.opts)

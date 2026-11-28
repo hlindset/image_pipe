@@ -13,6 +13,18 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Signatures of any length from the setting up to 32 bytes verify, so
   lowering it keeps existing URLs working.
 
+### Changed
+
+- A file system cache stores each entry one directory below `root`, named
+  for the first two characters of its key hash, instead of two levels down.
+  That's 256 directories instead of up to 65,536, each of which took an
+  inode and a disk block that `max_size_bytes` didn't count. Entries stored
+  by earlier versions miss after the upgrade, and the cache's startup scan
+  deletes them, so the cache starts empty. Earlier versions don't find
+  entries stored this way, so before downgrading, empty the cache's `root`.
+  Otherwise the earlier version never counts those entries against
+  `max_size_bytes` and never deletes them.
+
 ## [0.7.0] - 2026-11-12
 
 ### Added

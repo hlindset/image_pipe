@@ -43,6 +43,7 @@ defmodule ImagePipe.Telemetry.Trace.Handler do
     :temps,
     :bodies,
     :unreadable,
+    :legacy,
     :staged,
     # an original held in memory instead of a staged file, and why
     :staging,

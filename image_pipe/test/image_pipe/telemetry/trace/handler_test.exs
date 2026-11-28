@@ -329,7 +329,7 @@ defmodule ImagePipe.Telemetry.Trace.HandlerTest do
 
   test "captures the cache sweep span with its removal counts" do
     Telemetry.span([], [:cache, :sweep], %{pool: :output}, fn ->
-      {:ok, %{result: :ok, temps: 2, bodies: 0, unreadable: 3, bytes: 10}}
+      {:ok, %{result: :ok, temps: 2, bodies: 0, unreadable: 3, legacy: 4, bytes: 10}}
     end)
 
     assert_receive {:span,
@@ -341,6 +341,7 @@ defmodule ImagePipe.Telemetry.Trace.HandlerTest do
                         temps: 2,
                         bodies: 0,
                         unreadable: 3,
+                        legacy: 4,
                         bytes: 10
                       }
                     }}

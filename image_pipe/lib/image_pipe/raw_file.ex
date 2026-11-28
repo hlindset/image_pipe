@@ -61,6 +61,10 @@ defmodule ImagePipe.RawFile do
   @spec delete(binary()) :: :ok | {:error, File.posix()}
   def delete(path) when is_binary(path), do: :prim_file.delete(path)
 
+  @doc "Like `File.rmdir/1`."
+  @spec delete_dir(binary()) :: :ok | {:error, File.posix()}
+  def delete_dir(path) when is_binary(path), do: :prim_file.del_dir(path)
+
   @doc "Like `File.stat/2`."
   @spec stat(binary(), keyword()) :: {:ok, File.Stat.t()} | {:error, File.posix()}
   def stat(path, opts \\ []) when is_binary(path) do

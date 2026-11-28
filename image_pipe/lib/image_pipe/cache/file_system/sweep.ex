@@ -19,7 +19,7 @@ defmodule ImagePipe.Cache.FileSystem.Sweep do
 
   @grace_ms 3_600_000
   @marker ".metadata-version"
-  @counts %{temps: 0, bodies: 0, unreadable: 0, bytes: 0, removed: [], pending?: false}
+  @counts %{temps: 0, bodies: 0, unreadable: 0, legacy: 0, bytes: 0, removed: [], pending?: false}
 
   @doc false
   # Sweeps the cache at `root` and tells its Admission, found in `registry`,
@@ -49,8 +49,8 @@ defmodule ImagePipe.Cache.FileSystem.Sweep do
   end
 
   @doc false
-  # Each first-level partition group is swept in its own task, so the names
-  # it lists are collected with that task rather than all in one heap.
+  # Each partition is swept in its own task, so the names it lists are
+  # collected with that task rather than all in one heap.
   def sweep_root(root, on_partition \\ fn _partition, _names -> :ok end) do
     cutoff = cutoff()
     check_decode? = marked_version(root) != Store.metadata_version()
@@ -58,32 +58,54 @@ defmodule ImagePipe.Cache.FileSystem.Sweep do
     {pending?, counts} =
       root
       |> partitions()
-      |> Task.async_stream(&sweep_group(&1, cutoff, check_decode?, on_partition),
+      |> Task.async_stream(&sweep_partition(&1, cutoff, check_decode?, on_partition),
         max_concurrency: System.schedulers_online(),
         ordered: false,
         timeout: :infinity
       )
-      |> Enum.reduce(@counts, fn {:ok, group}, counts -> merge(counts, group) end)
+      |> Enum.reduce(@counts, fn {:ok, partition}, counts -> merge(counts, partition) end)
       |> Map.pop(:pending?)
 
     if check_decode? and not pending?, do: mark_version(root)
     counts
   end
 
-  defp sweep_group(dir, cutoff, check_decode?, on_partition) do
-    Enum.reduce(partitions(dir), @counts, fn partition, counts ->
-      names = list(partition)
+  defp sweep_partition(partition, cutoff, check_decode?, on_partition) do
+    {names, counts} = remove_legacy(partition, list(partition), @counts)
 
-      {names, counts} =
-        if check_decode?,
-          do: remove_unreadable(partition, names, cutoff, counts),
-          else: {names, counts}
+    {names, counts} =
+      if check_decode?,
+        do: remove_unreadable(partition, names, cutoff, counts),
+        else: {names, counts}
 
-      classified = Enum.map(names, &{&1, Store.classify(&1)})
-      counts = sweep_partition(partition, classified, cutoff, counts)
-      on_partition.(partition, classified)
-      counts
+    classified = Enum.map(names, &{&1, Store.classify(&1)})
+    counts = sweep_names(partition, classified, cutoff, counts)
+    on_partition.(partition, classified)
+    counts
+  end
+
+  # Entries used to sit a second directory level down, where nothing reads
+  # or counts them, so their files go whatever their age. A partition's own
+  # files never have a two-character name.
+  defp remove_legacy(partition, names, counts) do
+    Enum.reduce(names, {[], counts}, fn
+      <<a, b>>, {kept, counts}
+      when (a in ?0..?9 or a in ?a..?f) and (b in ?0..?9 or b in ?a..?f) ->
+        {kept, remove_dir(Path.join(partition, <<a, b>>), counts)}
+
+      name, {kept, counts} ->
+        {[name | kept], counts}
     end)
+  end
+
+  defp remove_dir(dir, counts) do
+    counts =
+      dir
+      |> list()
+      |> Enum.reduce(counts, &remove(Path.join(dir, &1), :legacy, &2))
+
+    _ = RawFile.delete_dir(dir)
+    counts
   end
 
   defp merge(counts, group) do
@@ -157,7 +179,7 @@ defmodule ImagePipe.Cache.FileSystem.Sweep do
   # A key's only body, with its meta beside it, is the body the meta names,
   # as Admission's count assumes, so it needs no read. Only a key with
   # several bodies, or a body without a meta, is checked.
-  defp sweep_partition(dir, classified, cutoff, counts) do
+  defp sweep_names(dir, classified, cutoff, counts) do
     metas = MapSet.new(for {_name, {:meta, hash}} <- classified, do: hash)
     bodies = Enum.frequencies(for {_name, {:body, hash, _row}} <- classified, do: hash)
 

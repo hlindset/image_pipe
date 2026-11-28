@@ -136,7 +136,7 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
   test "boot sweeps leftovers after the scan", %{registry: registry, tmp_dir: tmp_dir} do
     opts = base_opts(registry: registry, tmp_dir: tmp_dir)
 
-    dir = Path.join([tmp_dir, "aa", "aa"])
+    dir = Path.join([tmp_dir, "aa"])
     File.mkdir_p!(dir)
     leftover = Path.join(dir, ".#{String.duplicate("a", 64)}.Ab_c-dE.tmp")
     File.write!(leftover, "bytes")

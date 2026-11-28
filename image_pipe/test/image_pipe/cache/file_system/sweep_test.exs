@@ -13,7 +13,7 @@ defmodule ImagePipe.Cache.FileSystem.SweepTest do
 
   setup do
     root = Path.join(System.tmp_dir!(), "image_pipe_sweep_#{System.unique_integer([:positive])}")
-    dir = Path.join([root, "aa", "aa"])
+    dir = Path.join([root, "aa"])
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf!(root) end)
     {:ok, root: root, dir: dir}
@@ -116,7 +116,7 @@ defmodule ImagePipe.Cache.FileSystem.SweepTest do
   test "removes an old unreadable meta that names no key without reporting it", %{dir: dir} do
     path = write!(dir, "notes.meta", @old)
 
-    assert %{unreadable: 1, removed: removed} = Sweep.sweep_root(Path.dirname(Path.dirname(dir)))
+    assert %{unreadable: 1, removed: removed} = Sweep.sweep_root(Path.dirname(dir))
 
     refute File.exists?(path)
     assert removed == []
@@ -222,6 +222,22 @@ defmodule ImagePipe.Cache.FileSystem.SweepTest do
 
     assert %{temps: 0} = Sweep.sweep_root(root)
     assert File.exists?(path)
+  end
+
+  # Entries used to sit two directory levels down, as `aa/bb/<hash>.meta`.
+  # No read or count finds them there, so they're deleted whatever their age.
+  test "removes entries left in the two-level layout", %{root: root, dir: dir} do
+    nested = Path.join(dir, "bb")
+    File.mkdir_p!(nested)
+    write!(nested, "#{@hash}.meta")
+    write!(nested, body_name(@hash, @sha))
+    write!(nested, ".#{@hash}.Ab_c-dE.tmp")
+    current = write!(dir, "#{@other}.meta")
+
+    assert %{legacy: 3, bytes: 15, removed: []} = Sweep.sweep_root(root)
+
+    refute File.exists?(nested)
+    assert File.exists?(current)
   end
 
   test "a missing root is an empty sweep" do

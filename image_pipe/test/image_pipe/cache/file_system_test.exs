@@ -155,11 +155,11 @@ defmodule ImagePipe.Cache.FileSystemTest do
     # A rejection is never remembered, so a fixed partition is accepted.
     for _attempt <- 1..2 do
       assert FileSystem.get(key(hash), opts(root)) ==
-               {:error, {:path_outside_root, Path.join([root, "aa", "bb"])}}
+               {:error, {:path_outside_root, Path.join([root, "aa"])}}
     end
 
     File.rm!(Path.join(root, "aa"))
-    File.mkdir_p!(Path.join([root, "aa", "bb"]))
+    File.mkdir_p!(Path.join([root, "aa"]))
     assert FileSystem.get(key(hash), opts(root)) == :miss
   end
 
@@ -189,8 +189,8 @@ defmodule ImagePipe.Cache.FileSystemTest do
     assert cached_entry.headers == [{"vary", "Accept"}]
     assert cached_entry.created_at == ~U[2026-04-29 10:15:00Z]
 
-    assert File.exists?(Path.join([root, "ab", "cd", body_filename(cache_key, "encoded image")]))
-    assert File.exists?(Path.join([root, "ab", "cd", cache_key.hash <> ".meta"]))
+    assert File.exists?(Path.join([root, "ab", body_filename(cache_key, "encoded image")]))
+    assert File.exists?(Path.join([root, "ab", cache_key.hash <> ".meta"]))
   end
 
   test "round-trips a Debug.Info through metadata serialize/deserialize", %{root: root} do
@@ -363,14 +363,14 @@ defmodule ImagePipe.Cache.FileSystemTest do
     cache_key = key("123456" <> String.duplicate("a", 58))
     assert FileSystem.get(cache_key, opts(root)) == :miss
 
-    dir = Path.join([root, "12", "34"])
+    dir = Path.join([root, "12"])
     File.mkdir_p!(dir)
     File.write!(Path.join(dir, body_filename(cache_key, "body")), "body")
 
     assert FileSystem.get(cache_key, opts(root)) == :miss
 
     meta_only_key = key("223456" <> String.duplicate("a", 58))
-    meta_only_dir = Path.join([root, "22", "34"])
+    meta_only_dir = Path.join([root, "22"])
     File.mkdir_p!(meta_only_dir)
 
     File.write!(
@@ -383,7 +383,7 @@ defmodule ImagePipe.Cache.FileSystemTest do
 
   test "invalid metadata is returned as an error", %{root: root} do
     cache_key = key("654321" <> String.duplicate("b", 58))
-    dir = Path.join([root, "65", "43"])
+    dir = Path.join([root, "65"])
     File.mkdir_p!(dir)
     File.write!(Path.join(dir, body_filename(cache_key, "body")), "body")
 
@@ -400,7 +400,7 @@ defmodule ImagePipe.Cache.FileSystemTest do
     cache_key = key("bbbbbb" <> String.duplicate("c", 58))
     assert put_entry(cache_key, entry("12345"), opts(root)) == :ok
 
-    dir = Path.join([root, "bb", "bb"])
+    dir = Path.join([root, "bb"])
     File.write!(Path.join(dir, body_filename(cache_key, "12345")), "123")
 
     assert FileSystem.get(cache_key, opts(root)) ==
@@ -409,7 +409,7 @@ defmodule ImagePipe.Cache.FileSystemTest do
 
   test "invalid body digest metadata is returned as invalid metadata", %{root: root} do
     cache_key = key("bcbcbc" <> String.duplicate("c", 58))
-    dir = Path.join([root, "bc", "bc"])
+    dir = Path.join([root, "bc"])
     File.mkdir_p!(dir)
 
     File.write!(
@@ -428,7 +428,7 @@ defmodule ImagePipe.Cache.FileSystemTest do
 
   test "invalid metadata content type is returned as invalid metadata", %{root: root} do
     cache_key = key("bebebe" <> String.duplicate("c", 58))
-    dir = Path.join([root, "be", "be"])
+    dir = Path.join([root, "be"])
     File.mkdir_p!(dir)
     File.write!(Path.join(dir, body_filename(cache_key, "body")), "body")
 
@@ -451,7 +451,7 @@ defmodule ImagePipe.Cache.FileSystemTest do
           {"4", :invalid, "image/webp"}
         ] do
       cache_key = key("c0ffee" <> String.duplicate(suffix, 58))
-      dir = Path.join([root, "c0", "ff"])
+      dir = Path.join([root, "c0"])
       File.mkdir_p!(dir)
       File.write!(Path.join(dir, body_filename(cache_key, "body")), "body")
 
@@ -469,7 +469,7 @@ defmodule ImagePipe.Cache.FileSystemTest do
 
   test "malformed metadata headers are returned as invalid metadata", %{root: root} do
     cache_key = key("bfbfbf" <> String.duplicate("c", 58))
-    dir = Path.join([root, "bf", "bf"])
+    dir = Path.join([root, "bf"])
     File.mkdir_p!(dir)
     File.write!(Path.join(dir, body_filename(cache_key, "body")), "body")
 
@@ -526,7 +526,7 @@ defmodule ImagePipe.Cache.FileSystemTest do
     cache_key = key("fafafa" <> String.duplicate("2", 58))
     assert put_entry(cache_key, entry("body"), opts(root)) == :ok
 
-    body_path = Path.join([root, "fa", "fa", body_filename(cache_key, "body")])
+    body_path = Path.join([root, "fa", body_filename(cache_key, "body")])
     File.rm!(body_path)
     File.mkdir_p!(body_path)
 
@@ -535,7 +535,7 @@ defmodule ImagePipe.Cache.FileSystemTest do
 
   test "cleans temp files when metadata write fails", %{root: root} do
     cache_key = key("cccccc" <> String.duplicate("d", 58))
-    dir = Path.join([root, "cc", "cc"])
+    dir = Path.join([root, "cc"])
     File.mkdir_p!(dir)
     File.mkdir_p!(Path.join(dir, cache_key.hash <> ".meta"))
 
@@ -545,7 +545,7 @@ defmodule ImagePipe.Cache.FileSystemTest do
 
   test "does not replace an existing body when metadata destination is obstructed", %{root: root} do
     cache_key = key("cdcdcd" <> String.duplicate("d", 58))
-    dir = Path.join([root, "cd", "cd"])
+    dir = Path.join([root, "cd"])
     File.mkdir_p!(dir)
 
     body_path = Path.join(dir, body_filename(cache_key, "old body"))
@@ -649,7 +649,7 @@ defmodule ImagePipe.Cache.FileSystemTest do
 
       assert {:hit, hit_entry} = FileSystem.get(cache_key, opts)
       # Verify cost_us lands in the on-disk meta payload by re-reading the file directly.
-      meta_path = Path.join([root, "aa", "aa", String.duplicate("a", 64) <> ".meta"])
+      meta_path = Path.join([root, "aa", String.duplicate("a", 64) <> ".meta"])
       meta = meta_path |> File.read!() |> :erlang.binary_to_term([:safe])
       assert meta.cost_us == 42_000
       assert hit_entry.body == "encoded image"
@@ -662,8 +662,8 @@ defmodule ImagePipe.Cache.FileSystemTest do
       opts = [root: root]
 
       assert {:ok, paths} = FileSystem.paths_from_hash(hash, opts)
-      assert paths.dir == Path.join([root, "aa", "aa"])
-      assert paths.meta_path == Path.join([root, "aa", "aa", hash <> ".meta"])
+      assert paths.dir == Path.join([root, "aa"])
+      assert paths.meta_path == Path.join([root, "aa", hash <> ".meta"])
       assert paths.hash == hash
       assert paths.root == root
     end
@@ -680,15 +680,15 @@ defmodule ImagePipe.Cache.FileSystemTest do
       assert {:ok, paths_a} = FileSystem.paths_from_hash(hash_a, opts(root))
       assert {:ok, paths_b} = FileSystem.paths_from_hash(hash_b, opts(root))
 
-      assert paths_a.dir == Path.join([root, "aa", "bb"])
-      assert paths_b.dir == Path.join([root, "cc", "dd"])
+      assert paths_a.dir == Path.join([root, "aa"])
+      assert paths_b.dir == Path.join([root, "cc"])
       assert paths_a.dir != paths_b.dir
     end
   end
 
   # A temp file two hours old, as a request killed mid-write leaves.
   defp leftover(root, digit) do
-    dir = Path.join([root, "aa", "aa"])
+    dir = Path.join([root, "aa"])
     File.mkdir_p!(dir)
     path = Path.join(dir, ".#{String.duplicate(digit, 64)}.Ab_c-dE.tmp")
     File.write!(path, "bytes")
