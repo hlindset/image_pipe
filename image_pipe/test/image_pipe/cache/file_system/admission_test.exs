@@ -370,6 +370,93 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     end
   end
 
+  describe "entry limit" do
+    # Three entries: each takes two files, and the cap has six inodes'
+    # worth of bytes. Their bytes take a quarter of the cap.
+    @bytes_per_inode 16_384
+    @entry_cap 6 * @bytes_per_inode
+
+    defp start_limited(ctx) do
+      pid = start_cache(ctx, @entry_cap, bytes_per_inode: @bytes_per_inode)
+      pool = [root: ctx.tmp_dir, max_size_bytes: @entry_cap]
+      for seed <- ["a", "b", "c"], do: :ok = put_entry(pool, seed, 1_000, 1_000)
+      {pid, pool}
+    end
+
+    test "a new key at the limit evicts an entry", ctx do
+      {pid, pool} = start_limited(ctx)
+
+      assert :ok = put_entry(pool, "costly", 1_000, 100_000)
+
+      assert tracked?(pid, "costly")
+      assert Enum.count(["a", "b", "c"], &tracked?(pid, &1)) == 2
+      assert entry_count(pid) == 3
+      assert length(Path.wildcard(Path.join(ctx.tmp_dir, "**/*.body"))) == 3
+      assert stored_bytes(pid) == 3 * Policy.charged_bytes(1_000)
+    end
+
+    test "a new key at the limit that loses the gate is rejected", ctx do
+      {pid, pool} = start_limited(ctx)
+
+      assert {:ok, :rejected} = put_entry(pool, "cheap", 1_000, 10)
+
+      refute tracked?(pid, "cheap")
+      assert Enum.all?(["a", "b", "c"], &tracked?(pid, &1))
+    end
+
+    test "a replacement at the limit evicts nothing", ctx do
+      {pid, pool} = start_limited(ctx)
+
+      # Cheap enough to lose the gate, had it needed a victim.
+      assert :ok = put_bytes(pool, key("a"), String.duplicate("r", 1_000), 10)
+
+      assert Enum.all?(["a", "b", "c"], &tracked?(pid, &1))
+      assert entry_count(pid) == 3
+    end
+
+    test "a write into a cache over its entry limit evicts one entry", ctx do
+      {pid, pool} = start_limited(ctx)
+
+      # As after the limit was lowered, before the batches catch up.
+      :sys.replace_state(pid, &%{&1 | max_entries: 1})
+
+      assert :ok = put_entry(pool, "costly", 1_000, 100_000)
+      assert entry_count(pid) == 3
+    end
+
+    test "bytes_per_inode: 0 sets no limit", ctx do
+      pid = start_cache(ctx, @entry_cap, bytes_per_inode: 0)
+      pool = [root: ctx.tmp_dir, max_size_bytes: @entry_cap]
+
+      for index <- 1..8, do: assert(:ok = put_entry(pool, "entry-#{index}", 1_000, 1_000))
+
+      assert entry_count(pid) == 8
+    end
+
+    test "the startup scan evicts down to the limit", ctx do
+      hashes = for seed <- ["e1", "e2", "e3", "e4", "e5"], do: hex_hash(seed)
+      for hash <- hashes, do: put_disk_entry(ctx.tmp_dir, hash, String.duplicate("x", 1_000))
+
+      pid = start_cache(ctx, @entry_cap, bytes_per_inode: @bytes_per_inode)
+
+      assert entry_count(pid) == 3
+      assert stored_bytes(pid) == 3 * Policy.charged_bytes(1_000)
+      assert length(Path.wildcard(Path.join(ctx.tmp_dir, "**/*.meta"))) == 3
+    end
+
+    test "a hit that counts an untracked entry over the limit evicts back to it", ctx do
+      {pid, _pool} = start_limited(ctx)
+
+      hash = hex_hash("e6")
+      put_disk_entry(ctx.tmp_dir, hash, String.duplicate("x", 1_000))
+      {_paths, descriptor} = snapshot(ctx.tmp_dir, hash)
+      Admission.hit(pid, descriptor)
+      _ = :sys.get_state(pid)
+
+      assert entry_count(pid) == 3
+    end
+  end
+
   test "background scan builds entries from body filenames", %{
     registry: registry,
     tmp_dir: tmp_dir
@@ -622,8 +709,13 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     assert entry_row(pid, dear_b) != nil
   end
 
-  defp start_cache(ctx, max_size_bytes) do
-    opts = base_opts(registry: ctx.registry, tmp_dir: ctx.tmp_dir, max_size_bytes: max_size_bytes)
+  defp start_cache(ctx, max_size_bytes, overrides \\ []) do
+    opts =
+      base_opts(
+        [registry: ctx.registry, tmp_dir: ctx.tmp_dir, max_size_bytes: max_size_bytes] ++
+          overrides
+      )
+
     pid = start_supervised!({Admission, opts})
     Admission.await_scan(pid)
     pid
@@ -680,6 +772,8 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
 
   defp stored_bytes(pid), do: :sys.get_state(pid).stored_bytes
 
+  defp entry_count(pid), do: Admission.usage(pid, 1_000).entries
+
   defp hash(seed), do: :crypto.hash(:sha256, seed) |> Base.encode16(case: :lower)
 
   defp hex_hash(seed), do: seed <> String.duplicate("0", 64 - byte_size(seed))
@@ -718,7 +812,8 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
   end
 
   # Small sketches, aging every 10 sightings per counter, so tests reach aging
-  # and admission decisions quickly.
+  # and admission decisions quickly. No entry limit unless a test sets
+  # `bytes_per_inode`, since the caps here hold a few small entries.
   defp base_opts(overrides) do
     sketch_width = overrides[:sketch_width] || 256
 
@@ -730,7 +825,8 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
         sketch_width: sketch_width,
         aging_sample_size: sketch_width * 10,
         doorkeeper_cardinality: overrides[:doorkeeper_cardinality] || 1024,
-        doorkeeper_fpr: overrides[:doorkeeper_fpr] || 0.01
+        doorkeeper_fpr: overrides[:doorkeeper_fpr] || 0.01,
+        bytes_per_inode: overrides[:bytes_per_inode] || 0
       ],
       overrides[:registry]
     )

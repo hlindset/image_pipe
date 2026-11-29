@@ -4,14 +4,17 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
   # row per entry with its size, cost and body filename. The startup scan
   # reads those from body filenames, so it reads no metadata.
   #
-  # A write that doesn't fit takes victims by sampled eviction: sample
-  # @sample entries, evict the lowest-scoring one, and repeat until the write
-  # fits. The write is then gated against its victims: score = frequency ×
-  # cost / size, with the frequency from a count-min sketch behind a
-  # doorkeeper, as in W-TinyLFU. Admission evicts the victims before it
-  # publishes the write, or rejects the write without publishing it, so once
-  # the startup scan has counted the entries on disk, the stored bytes never
-  # pass the cap.
+  # The cache has two limits: the bytes its entries take (`max_size_bytes`)
+  # and how many entries it holds (`max_entries`), since each entry's two
+  # files take inodes whatever their size. A write that doesn't fit either
+  # takes victims by sampled eviction: sample @sample entries, evict the
+  # lowest-scoring one, and repeat until the write fits. The write is then
+  # gated against its victims: score = frequency × cost / size, with the
+  # frequency from a count-min sketch behind a doorkeeper, as in W-TinyLFU.
+  # Admission evicts the victims before it publishes the write, or rejects
+  # the write without publishing it, so once the startup scan has counted
+  # the entries on disk, neither the stored bytes nor the entries pass their
+  # limit.
   @moduledoc false
 
   use GenServer
@@ -42,6 +45,8 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
       :registry,
       :root,
       :max_size_bytes,
+      # The most entries kept (`Policy.max_entries/2`), or :infinity.
+      :max_entries,
       # The startup pass evicts to a lowered cap in batches this size, so
       # commits and hits run between them.
       :reconcile_batch,
@@ -124,7 +129,8 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
     state = %State{
       registry: Keyword.fetch!(opts, :registry),
       root: Keyword.fetch!(opts, :root),
-      max_size_bytes: Keyword.fetch!(opts, :max_size_bytes),
+      max_size_bytes: max_size_bytes,
+      max_entries: Policy.max_entries(max_size_bytes, Keyword.fetch!(opts, :bytes_per_inode)),
       reconcile_batch: Keyword.fetch!(opts, :reconcile_batch),
       doorkeeper_cardinality: doorkeeper_cardinality,
       doorkeeper_fpr: doorkeeper_fpr,
@@ -281,9 +287,10 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
   @doc """
   Reports that a write failed because the disk is full, for example when it
   ran out of inodes or holds files the cache doesn't count. Admission lowers
-  its cap to a tenth below the stored bytes and evicts to it, unless the
-  startup scan hasn't finished, an eviction is running, or it lowered the
-  cap within the cooldown. The lowered cap lasts until Admission restarts.
+  its cap to a tenth below the stored bytes, and its entry limit, if it has
+  one, to a tenth below the stored entries, and evicts to them, unless the startup scan
+  hasn't finished, an eviction is running, or it lowered them within the
+  cooldown. The lowered limits last until Admission restarts.
   """
   def out_of_space(server), do: GenServer.cast(server, :out_of_space)
 
@@ -399,7 +406,7 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
   def handle_call(:usage, _from, state) do
     usage = %{
       bytes: state.stored_bytes,
-      entries: :ets.info(state.entries, :size),
+      entries: entry_count(state),
       max_bytes: state.max_size_bytes,
       counting?: not state.counted?,
       remembered_entries: Memo.size(state.root),
@@ -462,33 +469,36 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
     %{state | counted?: true, scan_complete?: true, scan_waiters: [], scan_changes: nil}
   end
 
-  # A write replacing its key's entry doesn't count the bytes it replaces. A
-  # cache already over its cap, as after the cap was lowered, frees only the
-  # bytes the write adds, and the startup scan's batches evict the rest, so
-  # one write doesn't evict the whole excess while every request waits.
+  # A write replacing its key's entry doesn't count the bytes it replaces,
+  # and adds no entry. A cache already over a limit, as after it was lowered,
+  # frees only the bytes and the one entry the write adds, and the startup
+  # scan's batches evict the rest, so one write doesn't evict the whole
+  # excess while every request waits.
   defp decide(state, descriptor, pending) do
     needed = needed(state, descriptor, pending)
+    slots = slots_needed(state, descriptor)
 
     cond do
       charged(descriptor) > state.max_size_bytes ->
         {:reject, :over_cap}
 
-      needed <= 0 ->
+      needed <= 0 and slots == 0 ->
         {:admit, []}
 
       true ->
         state
-        |> sample_victims(MapSet.new([descriptor.key_hash]), needed, [])
+        |> sample_victims(MapSet.new([descriptor.key_hash]), needed, slots, [])
         |> gate(state, descriptor)
     end
   end
 
-  # The room an admitted write needs now. Its decided victims still stored
-  # with the same body give it first. Only when they no longer cover it,
-  # after the cache changed while the body synced, are more sampled, and the
-  # write is judged against all of them.
+  # The room an admitted write needs now, in bytes and entries. Its decided
+  # victims still stored with the same body give it first. Only when they no
+  # longer cover it, after the cache changed while the body synced, are more
+  # sampled, and the write is judged against all of them.
   defp room(state, descriptor, pending, decided) do
     needed = needed(state, descriptor, pending)
+    slots = slots_needed(state, descriptor)
 
     victims =
       for {key_hash, body_filename} <- decided,
@@ -496,19 +506,20 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
           do: victim
 
     covered = victims |> Enum.map(&charged/1) |> Enum.sum()
+    freed = length(victims)
 
     cond do
-      needed <= 0 ->
+      needed <= 0 and slots == 0 ->
         {:admit, []}
 
-      covered >= needed ->
+      covered >= needed and freed >= slots ->
         {:admit, victims}
 
       true ->
         taken = MapSet.new([descriptor.key_hash | Enum.map(victims, & &1.key_hash)])
 
         state
-        |> sample_victims(taken, needed - covered, victims)
+        |> sample_victims(taken, needed - covered, slots - freed, victims)
         |> gate(state, descriptor)
     end
   end
@@ -518,6 +529,16 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
     added = pending + charged(descriptor) - replaced
     min(state.stored_bytes + added - state.max_size_bytes, added)
   end
+
+  # The entries to evict for a write: one when it adds a key to a cache at
+  # or over its entry limit. Any integer sorts below :infinity.
+  defp slots_needed(state, descriptor) do
+    if entry_count(state) >= state.max_entries and not tracked?(state, descriptor.key_hash),
+      do: 1,
+      else: 0
+  end
+
+  defp entry_count(state), do: :ets.info(state.entries, :size)
 
   # The write's own pending bytes aren't another write's.
   defp pending(state, held), do: max(Writers.pending(state.root) - held, 0)
@@ -538,9 +559,9 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
     do: %{result: :rejected, reason: reason, victim_count: 0}
 
   # The victims are deleted before the write is published, so the stored
-  # bytes never pass the cap. A body the write replaces goes after the
-  # publish, so a read of the old metadata never finds it missing. A failed
-  # publish leaves the replaced entry in place and counted.
+  # bytes and entries never pass their limits. A body the write replaces goes
+  # after the publish, so a read of the old metadata never finds it missing.
+  # A failed publish leaves the replaced entry in place and counted.
   defp finish_commit({:admit, victims}, prepared, descriptor, state) do
     evict(state, victims, :admission)
     state = Enum.reduce(victims, state, &forget(&2, &1.key_hash))
@@ -584,11 +605,12 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
     do: FileSystem.delete_victims([victim(replaced, false)], root: state.root)
 
   # Repeatedly takes the lowest-scoring entry of a sample, until the victims
-  # free `needed` bytes. `taken` holds keys already chosen or excluded.
-  defp sample_victims(_state, _taken, needed, victims) when needed <= 0,
+  # free `needed` bytes and `slots` entries. `taken` holds keys already
+  # chosen or excluded.
+  defp sample_victims(_state, _taken, needed, slots, victims) when needed <= 0 and slots <= 0,
     do: {:ok, Enum.reverse(victims)}
 
-  defp sample_victims(state, taken, needed, victims) do
+  defp sample_victims(state, taken, needed, slots, victims) do
     case sample(state, taken) do
       [] ->
         :error
@@ -596,7 +618,7 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
       sample ->
         victim = Enum.min_by(sample, &Policy.victim_score(&1, frequency(state, &1.key_hash)))
         taken = MapSet.put(taken, victim.key_hash)
-        sample_victims(state, taken, needed - charged(victim), [victim | victims])
+        sample_victims(state, taken, needed - charged(victim), slots - 1, [victim | victims])
     end
   end
 
@@ -604,7 +626,7 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
   # so the successor of a random key is a uniformly sampled entry. A cache
   # with few entries left is sampled whole.
   defp sample(state, taken) do
-    if :ets.info(state.entries, :size) <= @sample + MapSet.size(taken) do
+    if entry_count(state) <= @sample + MapSet.size(taken) do
       state.entries
       |> :ets.tab2list()
       |> Enum.map(&to_entry/1)
@@ -767,10 +789,20 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
     %{
       state
       | max_size_bytes: cap,
+        max_entries: lowered_entries(state),
         lowered_at: System.monotonic_time(:millisecond),
         reconcile_trigger: :out_of_space
     }
     |> start_reconciliation()
+  end
+
+  # The disk may be out of inodes rather than blocks, so an entry limit comes
+  # down too.
+  defp lowered_entries(%{max_entries: :infinity}), do: :infinity
+
+  defp lowered_entries(state) do
+    entries = entry_count(state)
+    min(entries - div(entries, 10), state.max_entries)
   end
 
   defp start_reconciliation(%{reconciling?: true} = state), do: state
@@ -786,7 +818,7 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
   end
 
   # Evicts sampled lowest-scoring entries until the cache is at or under its
-  # cap, at most `remaining` per batch.
+  # limits, at most `remaining` per batch.
   defp reconcile_batch(state, 0, victims) do
     evict(state, victims, state.reconcile_trigger)
     if over_cap?(state), do: {:more, state}, else: {:done, state}
@@ -804,7 +836,9 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
     end
   end
 
-  defp over_cap?(state), do: state.stored_bytes > state.max_size_bytes
+  # Any integer sorts below :infinity.
+  defp over_cap?(state),
+    do: state.stored_bytes > state.max_size_bytes or entry_count(state) > state.max_entries
 
   defp reconcile_if_over_cap(state),
     do:

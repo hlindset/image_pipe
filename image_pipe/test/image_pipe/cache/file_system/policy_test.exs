@@ -21,6 +21,22 @@ defmodule ImagePipe.Cache.FileSystem.PolicyTest do
     end
   end
 
+  describe "max_entries/2" do
+    test "is the inodes the cap's bytes stand for, at two files an entry" do
+      assert Policy.max_entries(1_048_576, 16_384) == 32
+      assert Policy.max_entries(1_000_000, 16_384) == 30
+      assert Policy.max_entries(1_048_576, 4096) == 128
+    end
+
+    test "is at least one entry" do
+      assert Policy.max_entries(8192, 16_384) == 1
+    end
+
+    test "is unlimited when bytes_per_inode is 0" do
+      assert Policy.max_entries(1_048_576, 0) == :infinity
+    end
+  end
+
   describe "score/2" do
     test "is a float for normal inputs" do
       d = descriptor(size_bytes: 1_000, cost_us: 10_000)

@@ -144,6 +144,29 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
       assert length(Path.wildcard(Path.join(ctx.root, "**/*.body"))) == 9
     end
 
+    test "lowers the entry limit a tenth below the stored entries", ctx do
+      opts = Keyword.put(opts(ctx.root, ctx.prefix, 1_000_000), :bytes_per_inode, 16_384)
+      pid = start_cache(opts, 64)
+      assert :ok = Admission.await_scan(pid)
+      assert :sys.get_state(pid).max_entries == 30
+
+      Admission.out_of_space(pid)
+
+      assert_receive {:out_of_space_eviction, ^pid, 1}
+      assert :sys.get_state(pid).max_entries == 9
+      assert %{entries: 9} = Admission.usage(pid, 1_000)
+    end
+
+    test "leaves a cache without an entry limit without one", ctx do
+      pid = start_cache(opts(ctx.root, ctx.prefix, 1_000_000), 64)
+      assert :ok = Admission.await_scan(pid)
+
+      Admission.out_of_space(pid)
+
+      assert_receive {:out_of_space_eviction, ^pid, 1}
+      assert :sys.get_state(pid).max_entries == :infinity
+    end
+
     test "lowers the cap again only after the cooldown", ctx do
       opts = opts(ctx.root, ctx.prefix, 1_000_000) ++ [out_of_space_cooldown_ms: 60_000]
       pid = start_cache(opts, 64)
@@ -256,8 +279,9 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
     pid
   end
 
+  # No entry limit, since the caps here hold a few small entries.
   defp opts(root, prefix, cap),
-    do: [root: root, telemetry_prefix: prefix, max_size_bytes: cap]
+    do: [root: root, telemetry_prefix: prefix, max_size_bytes: cap, bytes_per_inode: 0]
 
   defp key(index),
     do: %Key{hash: Base.encode16(:crypto.hash(:sha256, "key-#{index}"), case: :lower), data: []}

@@ -24,6 +24,18 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   entries stored this way, so before downgrading, empty the cache's `root`.
   Otherwise the earlier version never counts those entries against
   `max_size_bytes` and never deletes them.
+- A file system cache limits how many entries it keeps, so that its files
+  don't use up the disk's inodes. Each entry takes two files, and ext4
+  gives disks from 512 MiB to 4 TiB one inode for each 16 KiB by default.
+  The cache keeps at most one entry for each 32 KiB of `max_size_bytes`,
+  about 30,000 in a 1 GB cache, and evicts the entries least worth keeping
+  to store a new one past that. Entries still count the bytes they take on
+  disk against `max_size_bytes`. After the upgrade, a cache whose entries
+  average less than 32 KiB can be over the limit, and its startup scan
+  evicts down to it. The new `bytes_per_inode` cache option sets the bytes
+  each inode stands for (default 16,384). On a file system that creates
+  inodes as it needs them, such as XFS, btrfs, ZFS, or APFS, set it to `0`
+  for no limit on entries, as before. See [Inodes](docs/cache.md#inodes).
 
 ### Fixed
 

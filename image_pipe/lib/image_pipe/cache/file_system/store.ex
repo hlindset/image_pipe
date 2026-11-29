@@ -7,6 +7,7 @@ defmodule ImagePipe.Cache.FileSystem.Store do
   alias ImagePipe.Cache.FileSystem.CheckedDirs
   alias ImagePipe.Cache.FileSystem.Memo
   alias ImagePipe.Cache.FileSystem.PeriodicSweep
+  alias ImagePipe.Cache.FileSystem.Policy
   alias ImagePipe.Cache.FileSystem.Root
   alias ImagePipe.Cache.FileSystem.Sweep
   alias ImagePipe.Cache.FileSystem.Writers
@@ -39,12 +40,30 @@ defmodule ImagePipe.Cache.FileSystem.Store do
                       doc: """
                       Cap, in bytes, on the disk the stored entries take. Each entry \
                       counts its body rounded up to whole 4 KiB blocks, plus a block for \
-                      its metadata file. Writes evict the entries least worth keeping \
+                      its metadata file. Keep it no larger than the free space on the \
+                      disk. Writes evict the entries least worth keeping \
                       to stay under it: those requested least often and quickest to \
                       make for their size. An entry larger than 256 MiB, or a twentieth \
                       of the cap when that is smaller, is stored only if no other \
                       write is in progress when it reaches that size. Other writes are \
                       still stored while it runs.
+                      """
+                    ],
+                    bytes_per_inode: [
+                      type: :non_neg_integer,
+                      default: 16_384,
+                      doc: """
+                      Bytes of disk each inode stands for on the cache's file system. \
+                      Each entry takes two files, so the cache keeps at most \
+                      `max_size_bytes` divided by twice this many entries, and evicts \
+                      the entries least worth keeping to store a new one past that. A \
+                      cache no larger than its disk then can't use up the disk's \
+                      inodes. The default matches ext4 from 512 MiB to 4 TiB, which \
+                      `mkfs.ext4` formats with one inode per 16 KiB unless told \
+                      otherwise. For another disk, divide its size in bytes \
+                      (`df -B1`) by its inodes (`df -i`). `0` sets no limit on \
+                      entries, which suits file systems that create inodes as they \
+                      need them, such as XFS, btrfs, ZFS, and APFS.
                       """
                     ],
                     max_remembered_entries: [
@@ -117,6 +136,7 @@ defmodule ImagePipe.Cache.FileSystem.Store do
       aging_sample_size: max(81_920, div(max_size_bytes, 5_000)),
       doorkeeper_cardinality: max(8192, div(max_size_bytes, 12_500)),
       doorkeeper_fpr: 0.01,
+      bytes_per_inode: Policy.default_bytes_per_inode(),
       reconcile_batch: 64
     ]
   end

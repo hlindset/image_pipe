@@ -304,8 +304,37 @@ size, so an AVIF made with automatic quality outlasts a JPEG thumbnail
 requested as often.
 
 `max_size_bytes` counts each entry as the disk it takes: its body rounded up
-to whole 4 KiB blocks, plus one more block. A 30-byte BlurHash counts
-8 KiB, so a 1 GB cache holds at most about 120,000 of them.
+to whole 4 KiB blocks, plus one more block for its metadata. A 30-byte
+BlurHash counts 8 KiB. The cache also limits how many entries it keeps, as
+[inodes](#inodes) explains.
+
+### Inodes
+
+Every file takes an inode, and each entry is two files. On ext4, the number
+of inodes is fixed when the disk is formatted. `mkfs.ext4` gives a disk
+from 512 MiB to 4 TiB one inode for each 16 KiB unless told otherwise. A
+disk of small entries runs out of inodes while space is still free: a disk
+of 30-byte BlurHashes runs out when it's a quarter full. Every write then
+fails.
+
+So the cache keeps at most `max_size_bytes / (2 × bytes_per_inode)`
+entries. `bytes_per_inode` defaults to 16 KiB, so a 1 GB cache keeps at
+most about 30,000 entries, which need no more inodes than a 1 GB ext4 disk
+has. That holds while `max_size_bytes` is no larger than the disk and
+`bytes_per_inode` matches it. The limit is reached only when the entries
+average less than 32 KiB of disk each. To store a new entry past it, the
+cache evicts the entry least worth keeping, as it does for
+[bytes](#eviction-and-startup-scan).
+
+Set `bytes_per_inode` for the disk under `root`:
+
+- On ext4 from 512 MiB to 4 TiB formatted with the defaults, leave it.
+- On other ext4 disks, set it to the disk's size in bytes, from `df -B1`,
+  divided by its inodes, from `df -i`. `mkfs.ext4` gives smaller and larger
+  disks other ratios, and `mkfs.ext4 -i` sets any ratio.
+- On a file system that creates inodes as it needs them, such as XFS,
+  btrfs, ZFS, or APFS, set it to `0`. The cache then keeps as many entries
+  as fit in `max_size_bytes`.
 
 ### Cache process and restarts
 
@@ -352,14 +381,16 @@ expensive.
 
 ### Eviction and startup scan
 
-`max_size_bytes` caps the total size of stored bodies in the `root`:
+`max_size_bytes` caps the total size of stored entries in the `root`, and
+`bytes_per_inode` their number (see [inodes](#inodes)):
 
 - To make room for a write, the cache picks 16 entries at random, chooses
-  the one least worth keeping, and repeats until the write fits. If the new
+  the one least worth keeping, and repeats until the write fits. A write
+  that replaces its key's entry takes no room in the entry limit. If the new
   entry is worth more than the chosen entries on average, the cache evicts
   them and stores it. Otherwise it rejects the write and evicts nothing. A
   rejected entry requested at least six times is stored anyway one time in
-  128. The stored bodies never exceed the cap, except briefly while the
+  128. The stored entries never exceed either limit, except briefly while the
   startup scan runs: until the scan has counted the entries on disk, writes
   are measured against only the entries counted so far.
 - A rejected write's body is deleted without being synced to disk. A kept
@@ -372,18 +403,23 @@ expensive.
 - On startup the process lists the entries on disk in the background,
   reading only file names except after a
   [metadata format change](#leftover-files), and deletes leftover files as
-  it goes. If the cache is over the cap, for example after you lower
+  it goes. If the cache is over either limit, for example after you lower
   `max_size_bytes`, it then evicts in batches until it's under, so requests
   can use the cache between batches.
 - A write that fails because the disk is full lowers the cap to a tenth
-  below the bytes stored, and the cache evicts to it in the same batches.
-  The disk can fill before the cache reaches `max_size_bytes` when it runs
-  out of inodes, since every entry takes two files, or when files the cache
-  doesn't count fill it. Each such write lowers the cap again, at most once
-  every 30 seconds, until writes fit. Writes that fail before the startup
-  scan has counted the entries, or while an eviction runs, don't lower it.
-- The cache logs a warning each time it lowers the cap. The lowered cap
-  holds until the [cache process](#cache-process-and-restarts) restarts.
+  below the bytes stored, and the entry limit, if there is one, to a tenth
+  below the entries stored. The cache evicts to them in the same batches.
+  The disk can fill before the cache reaches its limits:
+  - `bytes_per_inode` is lower than the disk's size divided by its inodes
+    (see [inodes](#inodes)).
+  - `max_size_bytes` is larger than the disk.
+  - Files the cache doesn't count fill the disk.
+
+  Each such write lowers the limits again, at most once every 30 seconds,
+  until writes fit. Writes that fail before the startup
+  scan has counted the entries, or while an eviction runs, don't lower them.
+- The cache logs a warning each time it lowers the limits. The lowered
+  limits hold until the [cache process](#cache-process-and-restarts) restarts.
   While the process is available, `:max_bytes` in the
   [usage](#usage-and-hit-rate) reports the lowered cap.
 

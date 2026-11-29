@@ -697,15 +697,16 @@ limit.
 ### `[:cache, :cap, :lowered]`
 
 One-shot. Emitted when a write finds the disk full and the cache lowers its
-size cap (see [Eviction and startup scan](cache.md#eviction-and-startup-scan)).
+size cap, and its entry limit if it has one (see
+[Eviction and startup scan](cache.md#eviction-and-startup-scan)).
 The cache also logs a warning, so the default Logger doesn't log this event,
 even with `stages: true`.
 
 - Measurements:
   - `:max_bytes` (integer): the lowered cap.
   - `:previous_max_bytes` (integer): the cap before it.
-  - `:stored_bytes` (integer): the total size of stored bodies when the
-    write failed.
+  - `:stored_bytes` (integer): the bytes the stored entries counted against
+    `max_size_bytes` when the write failed.
 - Metadata: `:pool` (atom).
 
 ## Transform events

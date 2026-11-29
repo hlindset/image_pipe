@@ -9,6 +9,10 @@ defmodule ImagePipe.Cache.FileSystem.Policy do
         }
 
   @block 4096
+  @files_per_entry 2
+
+  @doc false
+  def default_bytes_per_inode, do: 16_384
 
   @doc """
   The bytes an entry counts against the cap: its body rounded up to whole
@@ -20,6 +24,20 @@ defmodule ImagePipe.Cache.FileSystem.Policy do
   """
   @spec charged_bytes(non_neg_integer()) :: pos_integer()
   def charged_bytes(size_bytes), do: div(size_bytes + @block - 1, @block) * @block + @block
+
+  @doc """
+  The most entries a cache of `max_size_bytes` keeps, so that its files need
+  no more inodes than a filesystem with one inode per `bytes_per_inode` has
+  for that many bytes. Each entry is two files. A filesystem with a fixed
+  inode count, such as ext4, runs out of files at one per `bytes_per_inode`
+  of its size, and Erlang can't read that count, so `bytes_per_inode` comes
+  from the cache option. `0` means no limit.
+  """
+  @spec max_entries(pos_integer(), non_neg_integer()) :: pos_integer() | :infinity
+  def max_entries(_max_size_bytes, 0), do: :infinity
+
+  def max_entries(max_size_bytes, bytes_per_inode),
+    do: max(div(max_size_bytes, @files_per_entry * bytes_per_inode), 1)
 
   @doc """
   Compute the cost-aware score for an entry given its frequency.

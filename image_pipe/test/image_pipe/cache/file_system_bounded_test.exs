@@ -44,8 +44,10 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
     )
   end
 
+  # No entry limit unless a test sets `bytes_per_inode`, since the caps here
+  # hold a few small entries.
   defp bounded_opts(root, overrides) do
-    Keyword.merge([root: root, max_size_bytes: 1_000_000], overrides)
+    Keyword.merge([root: root, max_size_bytes: 1_000_000, bytes_per_inode: 0], overrides)
   end
 
   # Small sketches, like admission_test.exs base_opts/1. Policy tuning reaches
@@ -140,6 +142,33 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
     File.mkdir_p!(root)
     on_exit(fn -> File.rm_rf!(root) end)
     Map.put(context, :root, root)
+  end
+
+  describe "bytes_per_inode" do
+    # Eight 300-byte entries take 8 KiB of blocks each, 64 KiB in all.
+    defp store_tiny_entries(opts) do
+      start_supervised!(bounded_child_spec(opts))
+
+      for index <- 1..8,
+          do: put_entry(distinct_key(index), entry(String.duplicate("t", 300)), opts)
+
+      body_file_count(opts[:root])
+    end
+
+    test "keeps at most one entry for each two inodes' worth of the cap", %{root: root} do
+      assert store_tiny_entries(root: root, max_size_bytes: 4 * 16_384) == 2
+      assert tracked_bytes(admission_pid(root)) == 2 * Policy.charged_bytes(300)
+    end
+
+    test "0 sets no entry limit", %{root: root} do
+      opts = [root: root, max_size_bytes: 4 * 16_384, bytes_per_inode: 0]
+      assert store_tiny_entries(opts) == 8
+    end
+
+    test "rejects a negative value before the cache starts", %{root: root} do
+      assert {:error, {:invalid_option, :bytes_per_inode, _message}} =
+               FileSystem.validate_options(bounded_opts(root, bytes_per_inode: -1))
+    end
   end
 
   test "admitted entry is written and tracked by Admission", %{root: root} do

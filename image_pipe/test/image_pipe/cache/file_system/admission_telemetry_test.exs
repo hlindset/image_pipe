@@ -30,7 +30,7 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTelemetryTest do
   # built from them.
   defp cache_opts(ctx, overrides) do
     Keyword.merge(
-      [root: ctx.tmp_dir, max_size_bytes: 1_000_000, sketch_width: 256],
+      [root: ctx.tmp_dir, max_size_bytes: 1_000_000, sketch_width: 256, bytes_per_inode: 0],
       overrides
     )
   end
