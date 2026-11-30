@@ -98,9 +98,18 @@ defmodule ImagePipe.Test.Caches do
 
     try do
       commit!(opts, key, metadata, body)
+      await_scan(opts)
     after
       Supervisor.stop(supervisor)
     end
+  end
+
+  # The startup scan marks the root's metadata version when it finishes, so
+  # a cache stopped before then leaves the root unmarked or marked by turns.
+  defp await_scan(opts) do
+    root = Keyword.fetch!(opts, :root)
+    [{admission, _value}] = Registry.lookup(FileSystem.registry_name(root), root)
+    FileSystem.Admission.await_scan(admission)
   end
 
   defp commit!(opts, key, metadata, body) do
