@@ -31,6 +31,31 @@ defmodule ImagePipe.Delivery.CoordinatorTest do
   def stopped(_event, _measurements, metadata, test),
     do: send(test, {:processing_stopped, metadata.result})
 
+  # Starts a request for the output another request is making, and returns
+  # once it waits. Joining any later, it could find the output already
+  # stored or the work released, and lead work of its own.
+  defp waiting_follower(context, cache, hash, opts) do
+    handler = make_ref()
+
+    :telemetry.attach(
+      handler,
+      opts[:telemetry_prefix] ++ [:cache, :coordination],
+      &__MODULE__.coordinated/4,
+      self()
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    follower =
+      Task.Supervisor.async_nolink(context.tasks, fn -> OutputWork.join(cache, hash, opts) end)
+
+    assert_receive {:coordination, :waiting}
+    follower
+  end
+
+  def coordinated(_event, _measurements, metadata, test),
+    do: send(test, {:coordination, metadata.result})
+
   test "status diagnostics leave out the configuration and its credentials" do
     secret = "fake-origin-secret"
     config = [sources: [origin: [options: [req_options: [headers: [{"x-api-key", secret}]]]]]]
@@ -73,8 +98,7 @@ defmodule ImagePipe.Delivery.CoordinatorTest do
     opts = [telemetry_prefix: [__MODULE__, :waiters]]
     {:leader, lease} = OutputWork.join(cache, hash, opts)
 
-    follower =
-      Task.Supervisor.async_nolink(context.tasks, fn -> OutputWork.join(cache, hash, opts) end)
+    follower = waiting_follower(context, cache, hash, opts)
 
     build = fn pump -> pump.(["one", "two"], "image/jpeg", resolved(), nil) end
     assert {:ok, stream} = Delivery.stream(build, key, config, output_lease: lease)
@@ -93,8 +117,7 @@ defmodule ImagePipe.Delivery.CoordinatorTest do
     opts = [telemetry_prefix: [__MODULE__, :cancel_waiters]]
     {:leader, lease} = OutputWork.join(cache, hash, opts)
 
-    follower =
-      Task.Supervisor.async_nolink(context.tasks, fn -> OutputWork.join(cache, hash, opts) end)
+    follower = waiting_follower(context, cache, hash, opts)
 
     test = self()
 

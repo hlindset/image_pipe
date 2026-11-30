@@ -415,19 +415,26 @@ defmodule ImagePipe.InstanceTest do
     defp hold_slot(pool) do
       test = self()
 
-      Task.start_link(fn ->
-        ImagePipe.ProcessingPool.run(
-          pool,
-          fn ->
-            send(test, {:holding, self()})
-            receive(do: (:release -> :ok))
-          end,
-          []
-        )
-      end)
+      {:ok, task} =
+        Task.start_link(fn ->
+          ImagePipe.ProcessingPool.run(
+            pool,
+            fn ->
+              send(test, {:holding, self()})
+              receive(do: (:release -> :ok))
+            end,
+            []
+          )
+        end)
 
       assert_receive {:holding, holder}
-      holder
+      {holder, Process.monitor(task)}
+    end
+
+    # The task ends once the pool has taken the slot back.
+    defp release_slot({holder, ref}) do
+      send(holder, :release)
+      assert_receive {:DOWN, ^ref, :process, _task, :normal}
     end
 
     test "an instance starts one with a slot per online scheduler", ctx do
@@ -449,7 +456,7 @@ defmodule ImagePipe.InstanceTest do
       assert ImagePipe.run(ctx.name, builder, {:source, "red.png"}) ==
                {:error, {:processing, :overloaded}}
 
-      send(holder, :release)
+      release_slot(holder)
       assert request("/w=8/format=png/src/red.png", instance: ctx.name).status == 200
     end
 
@@ -475,7 +482,7 @@ defmodule ImagePipe.InstanceTest do
         refute List.keymember?(Supervisor.which_children(ctx.name), ImagePipe.ProcessingPool, 0)
         holder = hold_slot(external)
         assert request("/w=8/format=png/src/red.png", instance: ctx.name).status == 503
-        send(holder, :release)
+        release_slot(holder)
         stop_supervised!(ctx.name)
       end
     end
