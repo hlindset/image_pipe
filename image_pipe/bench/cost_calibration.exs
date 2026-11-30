@@ -36,7 +36,9 @@ defmodule CostCalibration do
   # runners, so the bar leaves room for run-to-run noise while still failing
   # weights that are off by a factor of two or three somewhere.
   @max_rms 0.40
-  @max_class_ratio 1.6
+  # One commit's runs put its worst class anywhere from 1.53 to 1.80, by
+  # runner CPU, so a tighter bar fails on noise.
+  @max_class_ratio 1.8
   @widths [400, 1200]
   # The fit's smallest weight, and its largest step in log weight.
   @floor 1.0e-12
