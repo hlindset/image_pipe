@@ -57,7 +57,8 @@ The processed-image cache stores successful responses only. A failed
 request, and a crop that fell back to a default because
 [content detection](content-aware-gravity.md) failed, are never stored. A
 response larger than the cache's `max_body_bytes` is delivered but not
-stored.
+stored. The response to a request with
+[`transient`](processing/request.md#transient) isn't stored either.
 
 A watermarked response is stored or reused only when the original and every
 watermark source permit storage and have internal caching enabled.
@@ -101,8 +102,8 @@ Each stored response is selected by:
     the source reads the file again about a second after it changes, and its
     new credentials select new entries too.
 
-The URL's expiry, signature, filename, `attachment` option, and `debug`
-option don't select a different entry.
+The URL's expiry, signature, filename, and `attachment`, `transient`, and
+`debug` options don't select a different entry.
 
 A source's name isn't part of the key, so renaming a source keeps its entries.
 For a custom source, every option apart from the cache settings `stable`,

@@ -217,6 +217,7 @@ defmodule ImagePipe do
   `filename`, `attachment`, and `debug` don't change the result.
   A plan with `priority: :low` waits for spare capacity in the
   [processing pool](processing-controls.md#low-priority-requests).
+  The result of a plan with `transient: true` isn't stored in the cache.
 
   Options that have no effect, such as `fit: :cover` without a width or
   height, are ignored. The `[:request, :ignored_options]`

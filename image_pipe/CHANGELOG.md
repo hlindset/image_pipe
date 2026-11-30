@@ -7,6 +7,11 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The response to a request with the new
+  [`transient`](docs/processing/request.md#transient) option isn't stored
+  in the processed-image cache. A copy the cache already has is still
+  served, and the option doesn't change the `ETag`. `ImagePipe.run/4`
+  follows it too.
 - The new `signature_bytes` option for `ImagePipe` sets the shortest
   signature the instance accepts and the length of the signatures
   `ImagePipe.url_config/1` produces, from 16 to 32 bytes (default 32).

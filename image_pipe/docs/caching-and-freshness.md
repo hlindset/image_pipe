@@ -181,4 +181,5 @@ waiting. Waits are also limited in time. The limits are listed under
 
 A [low-priority request](processing/request.md#priority) waits for a normal
 request that is making the same image. Otherwise it makes the image itself,
-and no other request waits for it.
+and no other request waits for it. A request with
+[`transient`](processing/request.md#transient) behaves the same way.

@@ -322,6 +322,29 @@ defmodule ImagePipe.API.CoordinatedCacheWireTest do
     assert current.data == refreshed.resp_body
   end
 
+  test "a stale hit served to a transient request refreshes the stored image", %{
+    config: config,
+    state: state
+  } do
+    path = "/w=12/format=png/transient/debug/src/https://origin.test/image.png"
+    Agent.update(state, &%{&1 | control: "public, max-age=1, stale-while-revalidate=30"})
+    first = request(config, 12)
+    Agent.update(state, &%{&1 | now: 1_002, block: true, version: 2})
+
+    stale = call(conn(:get, path), config)
+    assert stale.resp_body == first.resp_body
+    assert_receive {:blocked, worker}
+    monitor = Process.monitor(worker)
+    send(worker, :continue)
+    assert_receive {:DOWN, ^monitor, :process, ^worker, _}, 5_000
+    Caches.await_writes(config)
+    Agent.update(state, &%{&1 | block: false})
+
+    refreshed = call(conn(:get, path), config)
+    assert get_resp_header(refreshed, "x-imagepipe-cache") == ["hit"]
+    refute refreshed.resp_body == first.resp_body
+  end
+
   test "concurrent native and HTTP requests coordinate the same source fetch", %{
     shared: shared,
     config: config,

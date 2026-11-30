@@ -477,6 +477,7 @@ defmodule ImagePipe.BuilderTest do
         attachment: true,
         cachebuster: "v2",
         priority: :low,
+        transient: true,
         expires: 2_000_000_000,
         debug: true
       )
@@ -487,7 +488,7 @@ defmodule ImagePipe.BuilderTest do
 
     assert {:ok, ^request} =
              parse(
-               "orient=none/page=2/filename=thumb/attachment/cb=v2/priority=low/expires=2000000000/debug/webp-options=effort:4"
+               "orient=none/page=2/filename=thumb/attachment/cb=v2/priority=low/transient/expires=2000000000/debug/webp-options=effort:4"
              )
   end
 
