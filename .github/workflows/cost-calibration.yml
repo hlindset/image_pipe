@@ -111,9 +111,14 @@ jobs:
         run: mise exec -- mix compile
       # One libvips thread per render measures the CPU time a render takes,
       # which is what it costs a loaded server, whatever the runner's cores.
+      # libvips recurses through an image's whole lazy graph when it frees it,
+      # and Vix frees on a dirty CPU scheduler, whose default 320 KB stack the
+      # bench's deepest graphs overflow on arm64. The server's release sets
+      # the same 8 MB stacks (rel/vm.args.eex).
       - name: Calibrate
         env:
           VIPS_CONCURRENCY: "1"
+          ELIXIR_ERL_OPTIONS: "+sssdcpu 1024 +sssdio 1024"
         run: |
           # Keep a core file if native code crashes, for the backtrace step.
           sudo sysctl -w kernel.core_pattern="$RUNNER_TEMP/core.%e.%p"
