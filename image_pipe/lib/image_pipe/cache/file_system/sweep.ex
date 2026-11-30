@@ -1,16 +1,21 @@
 defmodule ImagePipe.Cache.FileSystem.Sweep do
   # Removes files a VM that died left behind: temp files whose owner is gone,
-  # and bodies no metadata names. It also removes metadata files the cache
-  # can't decode, such as ones another ImagePipe version wrote, and their
-  # bodies then go as unnamed. That check reads every metadata file, so it
-  # runs only when `.metadata-version` at the root is missing or names
-  # another version than `Store.metadata_version/0`. A sweep that ran it and
-  # left no metadata it can't decode writes the current version there. A
-  # metadata file it can't read, as on a permission or I/O error, stays. A
-  # sweep returns the entries it removed, so Admission stops counting them.
-  # A file counts only once it is older than the grace period, so the sweep
-  # leaves alone what this node's requests are still writing. No request
-  # holds a temp file for anywhere near an hour.
+  # and an entry file a newer one for the same key replaced, as a crash
+  # between publishing the replacement and deleting the old file leaves. It
+  # also removes entry files whose metadata the cache can't decode, such as
+  # ones another ImagePipe version wrote. That check reads every entry's
+  # metadata, so it runs only when `.metadata-version` at the root is
+  # missing or names another version than `Store.metadata_version/0`. A
+  # sweep that ran it and left no metadata it can't decode writes the
+  # current version there. An entry file it can't read, as on a permission
+  # or I/O error, stays. A sweep returns the entries it removed, so Admission
+  # stops counting them. A file counts only once it is older than the grace
+  # period, so the sweep leaves alone what this node's requests are still
+  # writing. No request holds a temp file for anywhere near an hour.
+  #
+  # Files of the layouts ImagePipe used before go whatever their age, since
+  # nothing reads or counts them: entries two directory levels down, and the
+  # `.meta` and `.body` files of entries stored as two files.
   @moduledoc false
 
   alias ImagePipe.Cache.FileSystem.Store
@@ -19,7 +24,15 @@ defmodule ImagePipe.Cache.FileSystem.Sweep do
 
   @grace_ms 3_600_000
   @marker ".metadata-version"
-  @counts %{temps: 0, bodies: 0, unreadable: 0, legacy: 0, bytes: 0, removed: [], pending?: false}
+  @counts %{
+    temps: 0,
+    replaced: 0,
+    unreadable: 0,
+    legacy: 0,
+    bytes: 0,
+    removed: [],
+    pending?: false
+  }
 
   @doc false
   # Sweeps the cache at `root` and tells its Admission, found in `registry`,
@@ -35,12 +48,11 @@ defmodule ImagePipe.Cache.FileSystem.Sweep do
 
   @doc false
   # Sweeps the cache at `root` and returns the removed entries, as
-  # `{key_hash, body_filename | :meta}`. Calls `on_partition` with each
-  # partition directory once it is swept, and its names as `{name,
+  # `{key_hash, filename}`. Calls `on_partition` with each partition
+  # directory once it is swept, and its names as `{name,
   # Store.classify(name)}`, from the task that listed it, so a caller that
-  # counts the entries doesn't list the tree again. The names leave out
-  # metadata files the sweep removed, but not other files it removed: a body
-  # the sweep removes is one no metadata file names.
+  # counts the entries doesn't list the tree again. The names leave out the
+  # files the sweep removed.
   def scan(root, pool, telemetry_opts, on_partition) do
     Telemetry.span(telemetry_opts, [:cache, :sweep], %{pool: pool}, fn ->
       {removed, counts} = Map.pop(sweep_root(root, on_partition), :removed)
@@ -78,15 +90,19 @@ defmodule ImagePipe.Cache.FileSystem.Sweep do
         do: remove_unreadable(partition, names, cutoff, counts),
         else: {names, counts}
 
-    classified = Enum.map(names, &{&1, Store.classify(&1)})
-    counts = sweep_names(partition, classified, cutoff, counts)
+    {classified, counts} =
+      names
+      |> Enum.map(&{&1, Store.classify(&1)})
+      |> sweep_names(partition, cutoff, counts)
+
     on_partition.(partition, classified)
     counts
   end
 
-  # Entries used to sit a second directory level down, where nothing reads
-  # or counts them, so their files go whatever their age. A partition's own
-  # files never have a two-character name.
+  # Entries used to sit a second directory level down, and then in a
+  # `.meta` and a `.body` file, where nothing reads or counts them, so their
+  # files go whatever their age. A partition's own files never have a
+  # two-character name.
   defp remove_legacy(partition, names, counts) do
     Enum.reduce(names, {[], counts}, fn
       <<a, b>>, {kept, counts}
@@ -94,7 +110,9 @@ defmodule ImagePipe.Cache.FileSystem.Sweep do
         {kept, remove_dir(Path.join(partition, <<a, b>>), counts)}
 
       name, {kept, counts} ->
-        {[name | kept], counts}
+        if Store.classify(name) == :legacy,
+          do: {kept, remove(Path.join(partition, name), :legacy, counts)},
+          else: {[name | kept], counts}
     end)
   end
 
@@ -127,7 +145,7 @@ defmodule ImagePipe.Cache.FileSystem.Sweep do
 
   # Written under a fixed second name and renamed, so a crash leaves the old
   # marker or none, and the next write replaces what it left. A marker that
-  # can't be written only means the next sweep checks every metadata file
+  # can't be written only means the next sweep checks every entry's metadata
   # again.
   defp mark_version(root) do
     marker = Path.join(root, @marker)
@@ -137,17 +155,16 @@ defmodule ImagePipe.Cache.FileSystem.Sweep do
          do: RawFile.rename(temp, marker)
   end
 
-  # Returns the names still present, so the leftover pass sees the removed
-  # metadata's bodies as unnamed. An unreadable metadata file too new to
-  # remove sets `pending?`, which keeps the version unmarked so the next
-  # sweep checks again. The age check runs after the read, since a rewrite
-  # moves the mtime.
+  # Returns the names still present. An entry whose metadata won't decode
+  # and is too new to remove sets `pending?`, which keeps the version
+  # unmarked so the next sweep checks again. The age check runs after the
+  # read, since a rewrite moves the mtime.
   defp remove_unreadable(dir, names, cutoff, counts) do
     Enum.reduce(names, {[], counts}, fn name, {kept, counts} ->
       path = Path.join(dir, name)
 
       cond do
-        not String.ends_with?(name, ".meta") or not Store.undecodable?(path) ->
+        not String.ends_with?(name, ".entry") or not Store.undecodable?(path) ->
           {[name | kept], counts}
 
         older?(path, cutoff) ->
@@ -176,47 +193,39 @@ defmodule ImagePipe.Cache.FileSystem.Sweep do
     end
   end
 
-  # A key's only body, with its meta beside it, is the body the meta names,
-  # as Admission's count assumes, so it needs no read. Only a key with
-  # several bodies, or a body without a meta, is checked.
-  defp sweep_names(dir, classified, cutoff, counts) do
-    metas = MapSet.new(for {_name, {:meta, hash}} <- classified, do: hash)
-    bodies = Enum.frequencies(for {_name, {:body, hash, _row}} <- classified, do: hash)
+  # Removes stale temp files, and of a key's several entry files, those the
+  # newest replaced. A replace publishes its file before it deletes the old
+  # one, so a key has two only for a moment unless a crash came between.
+  # Returns the names still present.
+  defp sweep_names(classified, dir, cutoff, counts) do
+    entries =
+      Enum.group_by(
+        for({name, {:entry, hash, _row}} <- classified, do: {hash, name}),
+        &elem(&1, 0),
+        &elem(&1, 1)
+      )
 
-    Enum.reduce(classified, counts, fn
-      {name, :temp}, counts ->
+    removed =
+      for {_hash, [_first, _second | _more] = names} <- entries,
+          newest = Store.newest(dir, names),
+          name <- names,
+          name != newest,
+          older?(Path.join(dir, name), cutoff),
+          do: name
+
+    counts = Enum.reduce(removed, counts, &remove(Path.join(dir, &1), :replaced, &2))
+
+    Enum.flat_map_reduce(classified, counts, fn
+      {name, :temp} = named, counts ->
         path = Path.join(dir, name)
-        if older?(path, cutoff), do: remove(path, :temps, counts), else: counts
 
-      {name, {:body, hash, _row}}, counts ->
-        if Map.fetch!(bodies, hash) == 1 and MapSet.member?(metas, hash),
-          do: counts,
-          else: sweep_body(Path.join(dir, name), Path.join(dir, hash <> ".meta"), cutoff, counts)
+        if older?(path, cutoff),
+          do: {[], remove(path, :temps, counts)},
+          else: {[named], counts}
 
-      {_name, _meta_or_unrelated}, counts ->
-        counts
+      {name, _kind} = named, counts ->
+        if name in removed, do: {[], counts}, else: {[named], counts}
     end)
-  end
-
-  # A body is left behind when its key has no meta, or when the meta names
-  # another body, as after two commits for one key race. A meta this node
-  # can't read keeps its body until the meta is old enough to remove. A commit
-  # can rename a fresh body over an old one and name it in a new meta at any
-  # moment, so the meta is read after the listing rather than taken from it,
-  # and the body's age is checked again just before the unlink: a commit
-  # renames its body before its meta, so a body it replaces is fresh by then.
-  defp sweep_body(path, meta_path, cutoff, counts) do
-    if older?(path, cutoff) and unnamed?(path, meta_path) and older?(path, cutoff),
-      do: remove(path, :bodies, counts),
-      else: counts
-  end
-
-  defp unnamed?(path, meta_path) do
-    case Store.read_descriptor(meta_path) do
-      {:ok, %{body_filename: named}, _mtime} -> Path.basename(path) != named
-      {:error, :enoent} -> true
-      {:error, _unreadable} -> false
-    end
   end
 
   defp older?(path, cutoff) do
@@ -238,17 +247,14 @@ defmodule ImagePipe.Cache.FileSystem.Sweep do
     end
   end
 
-  # A meta file whose name isn't a key hash was never an entry, so it's
-  # removed without telling Admission about it.
-  defp removed(counts, :unreadable, name) do
+  # An entry file names its key, which Admission stops counting if the file
+  # is the one it counts.
+  defp removed(counts, kind, name) when kind in [:unreadable, :replaced] do
     case Store.classify(name) do
-      {:meta, hash} -> Map.update!(counts, :removed, &[{hash, :meta} | &1])
+      {:entry, hash, _row} -> Map.update!(counts, :removed, &[{hash, name} | &1])
       _other -> counts
     end
   end
-
-  defp removed(counts, :bodies, <<hash::binary-size(64), _rest::binary>> = name),
-    do: Map.update!(counts, :removed, &[{hash, name} | &1])
 
   defp removed(counts, _kind, _name), do: counts
 end

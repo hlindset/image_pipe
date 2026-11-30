@@ -75,7 +75,7 @@ defmodule ImagePipe.API.SourceIntegrityFaultWireTest do
         send(producer, :finish)
         response = Task.await(task, 10_000)
         assert response.status == 502
-        assert Path.wildcard(Path.join(context.root, "**/*.body")) == []
+        assert Path.wildcard(Path.join(context.root, "**/*.entry")) == []
         refute File.exists?(path)
         assert_receive {:closed, ["blocked", "image.jpg"]}
       after

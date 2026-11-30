@@ -10,6 +10,8 @@ defmodule ImagePipe.Cache.FileSystemTest do
   alias ImagePipe.Cache.FileSystem.Store
   alias ImagePipe.Cache.Key
   alias ImagePipe.Source.Record
+  alias ImagePipe.Test.CacheEntries
+  alias ImagePipe.Test.Caches
 
   @max_size_bytes 1_000_000_000
 
@@ -58,30 +60,21 @@ defmodule ImagePipe.Cache.FileSystemTest do
     end
   end
 
-  defp body_sha256(body) do
-    :crypto.hash(:sha256, body)
-    |> Base.encode16(case: :lower)
+  # The path in `root` of the file put_entry/3 stores for `cache_key` and
+  # `body`, found by storing the entry in a cache on another root.
+  defp entry_path(root, cache_key, body) do
+    staging = root <> "_staging"
+    on_exit(fn -> File.rm_rf!(staging) end)
+    Caches.write!([root: staging], cache_key, entry_metadata(), body)
+    path = CacheEntries.file!([root: staging], cache_key.hash)
+    File.rm_rf!(staging)
+    Path.join([root, binary_part(cache_key.hash, 0, 2), Path.basename(path)])
   end
 
-  defp body_filename(cache_key, body),
-    do: Store.body_filename(cache_key.hash, body_sha256(body), byte_size(body), 0)
-
-  defp metadata(cache_key, body, overrides \\ []) do
-    Map.merge(
-      %{
-        metadata_version: 2,
-        content_type: "image/webp",
-        headers: [],
-        created_at: "2026-04-29T10:15:00Z",
-        body_byte_size: byte_size(body),
-        body_sha256: body_sha256(body),
-        body_filename: body_filename(cache_key, body),
-        cost_us: 0,
-        debug: nil,
-        representation: nil
-      },
-      Map.new(overrides)
-    )
+  # Stores `cache_key`'s entry, then rewrites its metadata with `fun`.
+  defp put_with_metadata(root, cache_key, fun) do
+    assert put_entry(cache_key, entry("body"), opts(root)) == :ok
+    CacheEntries.update_metadata!(opts(root), cache_key.hash, fun)
   end
 
   # Options for a cache on `root`.
@@ -189,8 +182,9 @@ defmodule ImagePipe.Cache.FileSystemTest do
     assert cached_entry.headers == [{"vary", "Accept"}]
     assert cached_entry.created_at == ~U[2026-04-29 10:15:00Z]
 
-    assert File.exists?(Path.join([root, "ab", body_filename(cache_key, "encoded image")]))
-    assert File.exists?(Path.join([root, "ab", cache_key.hash <> ".meta"]))
+    assert [path] = CacheEntries.files(root)
+    assert Path.dirname(path) == Path.join(root, "ab")
+    assert {"encoded image", %{content_type: "image/webp"}} = CacheEntries.read!(path)
   end
 
   test "round-trips a Debug.Info through metadata serialize/deserialize", %{root: root} do
@@ -276,9 +270,8 @@ defmodule ImagePipe.Cache.FileSystemTest do
 
     state = %{
       paths: paths,
-      temp_body_path: read_only_path,
-      temp_meta_path: nil,
-      body_io: body_io,
+      temp_path: read_only_path,
+      io: body_io,
       size: 0,
       hash_context: :crypto.hash_init(:sha256),
       metadata: entry_metadata()
@@ -317,25 +310,32 @@ defmodule ImagePipe.Cache.FileSystemTest do
 
     assert {:ok, state} = FileSystem.open_sink(cache_key, entry_metadata(), opts(root))
 
-    assert :ok = FileSystem.abort_sink(%{state | temp_body_path: temp_obstruction}, opts(root))
+    assert :ok = FileSystem.abort_sink(%{state | temp_path: temp_obstruction}, opts(root))
     assert FileSystem.get(cache_key, opts(root)) == :miss
   end
 
-  test "sink commit cleans up when body rename fails", %{root: root} do
+  test "sink commit cleans up when the entry's rename fails", %{root: root} do
     cache_key = key("cecece" <> String.duplicate("1", 58))
     assert {:ok, paths} = FileSystem.paths(cache_key, opts(root))
-    File.mkdir_p!(paths.dir)
-
-    body_path = Path.join(paths.dir, body_filename(cache_key, "body"))
-    File.mkdir_p!(body_path)
+    obstruction = entry_path(root, cache_key, "body")
+    File.mkdir_p!(obstruction)
 
     assert {:ok, state} = FileSystem.open_sink(cache_key, entry_metadata(), opts(root))
     assert {:ok, state} = FileSystem.write_chunk(state, "body", opts(root))
 
     assert {:error, _reason} = FileSystem.commit_sink(state, opts(root))
-    assert File.dir?(body_path)
-    refute File.exists?(paths.meta_path)
+    assert File.dir?(obstruction)
+    assert CacheEntries.files(root) == [obstruction]
     refute Enum.any?(File.ls!(paths.dir), &String.ends_with?(&1, ".tmp"))
+  end
+
+  test "a failed replace keeps the entry it would have replaced", %{root: root} do
+    cache_key = key("cdcdcd" <> String.duplicate("d", 58))
+    assert put_entry(cache_key, entry("old body"), opts(root)) == :ok
+    File.mkdir_p!(entry_path(root, cache_key, "new body"))
+
+    assert {:error, _reason} = put_entry(cache_key, entry("new body"), opts(root))
+    assert {:hit, %{body: "old body"}} = FileSystem.get(cache_key, opts(root))
   end
 
   test "concurrent sink commits for the same key leave a readable entry", %{root: root} do
@@ -359,85 +359,63 @@ defmodule ImagePipe.Cache.FileSystemTest do
     assert cached_entry.body in ["body-one", "body-two"]
   end
 
-  test "missing metadata or body is a miss", %{root: root} do
+  test "a key without an entry file is a miss", %{root: root} do
     cache_key = key("123456" <> String.duplicate("a", 58))
     assert FileSystem.get(cache_key, opts(root)) == :miss
+  end
 
-    dir = Path.join([root, "12"])
+  @tag cache: false
+  test "files of the two-file layout are a miss", %{root: root} do
+    cache_key = key("123456" <> String.duplicate("a", 58))
+    dir = Path.join(root, "12")
     File.mkdir_p!(dir)
-    File.write!(Path.join(dir, body_filename(cache_key, "body")), "body")
-
-    assert FileSystem.get(cache_key, opts(root)) == :miss
-
-    meta_only_key = key("223456" <> String.duplicate("a", 58))
-    meta_only_dir = Path.join([root, "22"])
-    File.mkdir_p!(meta_only_dir)
+    File.write!(Path.join(dir, cache_key.hash <> ".meta"), "meta")
 
     File.write!(
-      Path.join(meta_only_dir, meta_only_key.hash <> ".meta"),
-      :erlang.term_to_binary(metadata(meta_only_key, "body"))
+      Path.join(dir, cache_key.hash <> "." <> String.duplicate("0", 64) <> ".body"),
+      "body"
     )
 
-    assert FileSystem.get(meta_only_key, opts(root)) == :miss
+    assert FileSystem.get(cache_key, opts(root)) == :miss
   end
 
   test "invalid metadata is returned as an error", %{root: root} do
     cache_key = key("654321" <> String.duplicate("b", 58))
-    dir = Path.join([root, "65"])
-    File.mkdir_p!(dir)
-    File.write!(Path.join(dir, body_filename(cache_key, "body")), "body")
-
-    File.write!(
-      Path.join(dir, cache_key.hash <> ".meta"),
-      :erlang.term_to_binary(%{metadata_version: 999})
-    )
+    put_with_metadata(root, cache_key, &%{&1 | metadata_version: 999})
 
     assert FileSystem.get(cache_key, opts(root)) ==
              {:error, {:invalid_metadata, :version_mismatch}}
   end
 
-  test "body byte-size mismatch is returned as invalid metadata", %{root: root} do
+  test "an entry file whose length isn't its name's is invalid metadata", %{root: root} do
     cache_key = key("bbbbbb" <> String.duplicate("c", 58))
     assert put_entry(cache_key, entry("12345"), opts(root)) == :ok
-
-    dir = Path.join([root, "bb"])
-    File.write!(Path.join(dir, body_filename(cache_key, "12345")), "123")
+    File.write!(CacheEntries.file!(opts(root), cache_key.hash), "123")
 
     assert FileSystem.get(cache_key, opts(root)) ==
              {:error, {:invalid_metadata, :body_byte_size_mismatch}}
   end
 
-  test "invalid body digest metadata is returned as invalid metadata", %{root: root} do
+  test "a body digest that disagrees with the file's name is invalid metadata", %{root: root} do
     cache_key = key("bcbcbc" <> String.duplicate("c", 58))
-    dir = Path.join([root, "bc"])
-    File.mkdir_p!(dir)
-
-    File.write!(
-      Path.join(dir, cache_key.hash <> ".meta"),
-      :erlang.term_to_binary(
-        metadata(cache_key, "body",
-          body_sha256: "not-a-sha256",
-          body_filename: "#{cache_key.hash}.not-a-sha256.4.0.body"
-        )
-      )
-    )
+    put_with_metadata(root, cache_key, &%{&1 | body_sha256: String.duplicate("0", 64)})
 
     assert FileSystem.get(cache_key, opts(root)) ==
-             {:error, {:invalid_metadata, :invalid_body_filename}}
+             {:error, {:invalid_metadata, :invalid_filename}}
+  end
+
+  test "metadata that doesn't decode is invalid metadata", %{root: root} do
+    cache_key = key("bdbdbd" <> String.duplicate("c", 58))
+    assert put_entry(cache_key, entry("body"), opts(root)) == :ok
+    opts(root) |> CacheEntries.file!(cache_key.hash) |> CacheEntries.corrupt_metadata!()
+
+    assert FileSystem.get(cache_key, opts(root)) ==
+             {:error, {:invalid_metadata, :decode_failed}}
   end
 
   test "invalid metadata content type is returned as invalid metadata", %{root: root} do
     cache_key = key("bebebe" <> String.duplicate("c", 58))
-    dir = Path.join([root, "be"])
-    File.mkdir_p!(dir)
-    File.write!(Path.join(dir, body_filename(cache_key, "body")), "body")
-
-    File.write!(
-      Path.join(dir, cache_key.hash <> ".meta"),
-      :erlang.term_to_binary(
-        metadata(cache_key, "body", content_type: "application/octet-stream")
-      )
-    )
+    put_with_metadata(root, cache_key, &%{&1 | content_type: "application/octet-stream"})
 
     assert {:error, {:invalid_metadata, {:invalid_content_type, _reason}}} =
              FileSystem.get(cache_key, opts(root))
@@ -451,15 +429,11 @@ defmodule ImagePipe.Cache.FileSystemTest do
           {"4", :invalid, "image/webp"}
         ] do
       cache_key = key("c0ffee" <> String.duplicate(suffix, 58))
-      dir = Path.join([root, "c0"])
-      File.mkdir_p!(dir)
-      File.write!(Path.join(dir, body_filename(cache_key, "body")), "body")
 
-      File.write!(
-        Path.join(dir, cache_key.hash <> ".meta"),
-        :erlang.term_to_binary(
-          metadata(cache_key, "body", representation: representation, content_type: content_type)
-        )
+      put_with_metadata(
+        root,
+        cache_key,
+        &%{&1 | representation: representation, content_type: content_type}
       )
 
       assert {:error, {:invalid_metadata, {:invalid_representation, ^representation}}} =
@@ -469,105 +443,47 @@ defmodule ImagePipe.Cache.FileSystemTest do
 
   test "malformed metadata headers are returned as invalid metadata", %{root: root} do
     cache_key = key("bfbfbf" <> String.duplicate("c", 58))
-    dir = Path.join([root, "bf"])
-    File.mkdir_p!(dir)
-    File.write!(Path.join(dir, body_filename(cache_key, "body")), "body")
-
-    File.write!(
-      Path.join(dir, cache_key.hash <> ".meta"),
-      :erlang.term_to_binary(metadata(cache_key, "body", headers: [{"vary", :not_binary}]))
-    )
+    put_with_metadata(root, cache_key, &%{&1 | headers: [{"vary", :not_binary}]})
 
     assert FileSystem.get(cache_key, opts(root)) ==
              {:error, {:invalid_metadata, :invalid_headers}}
   end
 
-  test "replacing an entry with a new body removes the old body", %{root: root} do
+  test "replacing an entry with a new body removes the old file", %{root: root} do
     cache_key = key("ababab" <> String.duplicate("1", 58))
 
     assert put_entry(cache_key, entry("body-one"), opts(root)) == :ok
     assert put_entry(cache_key, entry("body-two"), opts(root)) == :ok
     assert put_entry(cache_key, entry("body-two"), opts(root)) == :ok
 
-    assert {:ok, paths} = FileSystem.paths(cache_key, opts(root))
-
-    assert File.ls!(paths.dir) |> Enum.filter(&String.ends_with?(&1, ".body")) ==
-             [body_filename(cache_key, "body-two")]
+    assert [path] = CacheEntries.files(root)
+    assert {"body-two", _metadata} = CacheEntries.read!(path)
 
     assert {:hit, cached_entry} = FileSystem.get(cache_key, opts(root))
     assert cached_entry.body == "body-two"
   end
 
-  test "put succeeds when the content-addressed body already exists", %{root: root} do
-    cache_key = key("adadad" <> String.duplicate("1", 58))
-    assert {:ok, paths} = FileSystem.paths(cache_key, opts(root))
-    File.mkdir_p!(paths.dir)
-    File.write!(Path.join(paths.dir, body_filename(cache_key, "body")), "body")
-
-    assert put_entry(cache_key, entry("body"), opts(root)) == :ok
-    assert {:hit, cached_entry} = FileSystem.get(cache_key, opts(root))
-    assert cached_entry.body == "body"
-  end
-
-  test "reusing an existing body moves its mtime", %{root: root} do
+  test "storing an entry again under the same file name replaces its file", %{root: root} do
     cache_key = key("aeaeae" <> String.duplicate("1", 58))
-    assert {:ok, paths} = FileSystem.paths(cache_key, opts(root))
-    File.mkdir_p!(paths.dir)
-    body = Path.join(paths.dir, body_filename(cache_key, "body"))
-    File.write!(body, "body")
-    old = System.os_time(:second) - 7_200
-    File.touch!(body, old)
+    assert put_entry(cache_key, entry("body"), opts(root)) == :ok
+    path = CacheEntries.age!(CacheEntries.file!(opts(root), cache_key.hash))
+    old = File.stat!(path, time: :posix).mtime
 
     assert put_entry(cache_key, entry("body"), opts(root)) == :ok
-    assert File.stat!(body, time: :posix).mtime > old
+    assert CacheEntries.files(root) == [path]
+    assert File.stat!(path, time: :posix).mtime > old
+    assert {:hit, %{body: "body"}} = FileSystem.get(cache_key, opts(root))
   end
 
   test "unexpected body read error is returned", %{root: root} do
     cache_key = key("fafafa" <> String.duplicate("2", 58))
     assert put_entry(cache_key, entry("body"), opts(root)) == :ok
 
-    body_path = Path.join([root, "fa", body_filename(cache_key, "body")])
-    File.rm!(body_path)
-    File.mkdir_p!(body_path)
+    path = CacheEntries.file!(opts(root), cache_key.hash)
+    File.rm!(path)
+    File.mkdir_p!(path)
 
     assert FileSystem.get(cache_key, opts(root)) == {:error, {:body_read, :eisdir}}
-  end
-
-  test "cleans temp files when metadata write fails", %{root: root} do
-    cache_key = key("cccccc" <> String.duplicate("d", 58))
-    dir = Path.join([root, "cc"])
-    File.mkdir_p!(dir)
-    File.mkdir_p!(Path.join(dir, cache_key.hash <> ".meta"))
-
-    assert {:error, _reason} = put_entry(cache_key, entry(), opts(root))
-    refute File.ls!(dir) |> Enum.any?(&String.ends_with?(&1, ".tmp"))
-  end
-
-  test "does not replace an existing body when metadata destination is obstructed", %{root: root} do
-    cache_key = key("cdcdcd" <> String.duplicate("d", 58))
-    dir = Path.join([root, "cd"])
-    File.mkdir_p!(dir)
-
-    body_path = Path.join(dir, body_filename(cache_key, "old body"))
-    meta_path = Path.join(dir, cache_key.hash <> ".meta")
-    File.write!(body_path, "old body")
-    File.mkdir_p!(meta_path)
-
-    assert {:error, _reason} = put_entry(cache_key, entry("new body"), opts(root))
-    assert File.read!(body_path) == "old body"
-  end
-
-  test "keeps a content-addressed body orphan when metadata commit fails", %{root: root} do
-    cache_key = key("cecece" <> String.duplicate("d", 58))
-    assert {:ok, paths} = FileSystem.paths(cache_key, opts(root))
-    File.mkdir_p!(paths.dir)
-    File.mkdir_p!(paths.meta_path)
-
-    new_body_path = Path.join(paths.dir, body_filename(cache_key, "new body"))
-
-    assert {:error, _reason} = put_entry(cache_key, entry("new body"), opts(root))
-    assert File.exists?(new_body_path)
-    refute File.ls!(paths.dir) |> Enum.any?(&String.ends_with?(&1, ".tmp"))
   end
 
   test "an entry stores no source record, and one an earlier version stored is ignored", %{
@@ -579,8 +495,7 @@ defmodule ImagePipe.Cache.FileSystemTest do
     {:ok, state} = FileSystem.write_chunk(state, "record", opts)
     :ok = FileSystem.commit_sink(state, opts)
 
-    {:ok, paths} = FileSystem.paths(cache_key, opts)
-    meta = paths.meta_path |> File.read!() |> :erlang.binary_to_term()
+    {_body, meta} = CacheEntries.read!(CacheEntries.file!(opts, cache_key.hash))
     refute Map.has_key?(meta, :source_record)
 
     # A record whose origin lacks a field, as an earlier version could leave.
@@ -590,7 +505,7 @@ defmodule ImagePipe.Cache.FileSystemTest do
       received_at: 1
     }
 
-    File.write!(paths.meta_path, :erlang.term_to_binary(Map.put(meta, :source_record, record)))
+    CacheEntries.update_metadata!(opts, cache_key.hash, &Map.put(&1, :source_record, record))
 
     assert {:hit, %{body: "record"}} = FileSystem.get(cache_key, opts)
   end
@@ -638,7 +553,7 @@ defmodule ImagePipe.Cache.FileSystemTest do
   end
 
   describe "cost_us metadata" do
-    test "is persisted in the meta file and returned on hit", %{root: root} do
+    test "is persisted in the entry file and returned on hit", %{root: root} do
       cache_key = key()
       opts = opts(root)
       metadata = entry_metadata(cost_us: 42_000)
@@ -648,10 +563,10 @@ defmodule ImagePipe.Cache.FileSystemTest do
       :ok = FileSystem.commit_sink(state, opts)
 
       assert {:hit, hit_entry} = FileSystem.get(cache_key, opts)
-      # Verify cost_us lands in the on-disk meta payload by re-reading the file directly.
-      meta_path = Path.join([root, "aa", String.duplicate("a", 64) <> ".meta"])
-      meta = meta_path |> File.read!() |> :erlang.binary_to_term([:safe])
-      assert meta.cost_us == 42_000
+      # Verify cost_us lands in the file's name and metadata by reading it directly.
+      path = CacheEntries.file!(opts, cache_key.hash)
+      assert {:ok, %{cost_us: 42_000}} = Store.parse_filename(Path.basename(path))
+      assert {_body, %{cost_us: 42_000}} = CacheEntries.read!(path)
       assert hit_entry.body == "encoded image"
     end
   end
@@ -663,7 +578,6 @@ defmodule ImagePipe.Cache.FileSystemTest do
 
       assert {:ok, paths} = FileSystem.paths_from_hash(hash, opts)
       assert paths.dir == Path.join([root, "aa"])
-      assert paths.meta_path == Path.join([root, "aa", hash <> ".meta"])
       assert paths.hash == hash
       assert paths.root == root
     end

@@ -3,10 +3,10 @@ defmodule ImagePipe.API.OutputCoalescingWireTest do
 
   import Plug.Test
 
-  alias ImagePipe.Cache.FileSystem
   alias ImagePipe.Execution
   alias ImagePipe.Execution.{Inputs, Output}
   alias ImagePipe.ProcessingPool
+  alias ImagePipe.Test.CacheEntries
   alias ImagePipe.Test.CacheObserver
   alias ImagePipe.Test.Caches
   alias ImagePipe.Test.ProcessingSource
@@ -138,8 +138,7 @@ defmodule ImagePipe.API.OutputCoalescingWireTest do
       handler,
       context.options[:telemetry_prefix] ++ [:cache, :write, :stop],
       fn _event, _measurements, %{cache_key: hash}, root ->
-        {:ok, %{meta_path: meta_path}} = FileSystem.paths_from_hash(hash, root: root)
-        File.rm!(meta_path)
+        File.rm!(CacheEntries.file!([root: root], hash))
       end,
       root
     )

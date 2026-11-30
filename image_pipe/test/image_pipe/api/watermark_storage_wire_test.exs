@@ -5,6 +5,7 @@ defmodule ImagePipe.API.WatermarkStorageWireTest do
   import Plug.Test
 
   alias ImagePipe, as: IP
+  alias ImagePipe.Test.CacheEntries
   alias ImagePipe.Test.CacheObserver
   alias ImagePipe.Test.Caches
 
@@ -173,8 +174,8 @@ defmodule ImagePipe.API.WatermarkStorageWireTest do
     Caches.await_writes(cache)
     root = cache |> Keyword.fetch!(:cache) |> Keyword.fetch!(:root)
 
-    for meta <- Path.wildcard(Path.join(root, "**/*.meta")),
-        body = CacheObserver.stored_body(cache, Path.basename(meta, ".meta")),
+    for path <- CacheEntries.files(root),
+        {body, _metadata} = CacheEntries.read!(path),
         png?(body),
         do: body
   end

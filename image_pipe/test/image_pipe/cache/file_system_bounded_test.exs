@@ -11,6 +11,7 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
   alias ImagePipe.Cache.FileSystem.Policy
   alias ImagePipe.Cache.FileSystem.Store
   alias ImagePipe.Cache.Key
+  alias ImagePipe.Test.CacheEntries
   alias ImagePipe.Test.Caches
 
   defp key(hash \\ String.duplicate("a", 64)) do
@@ -88,13 +89,11 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
     pid
   end
 
-  defp body_path(root, cache_key, body) do
-    sha = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
-    Path.join([root, "aa", Store.body_filename(cache_key.hash, sha, byte_size(body), 0)])
-  end
-
-  defp meta_path(root, cache_key) do
-    Path.join([root, "aa", "#{cache_key.hash}.meta"])
+  # The bodies of `cache_key`'s entry files under root.
+  defp stored_bodies(root, cache_key) do
+    for path <- CacheEntries.files(root),
+        String.starts_with?(Path.basename(path), cache_key.hash <> "."),
+        do: path |> CacheEntries.read!() |> elem(0)
   end
 
   # A distinct 64-char lowercase-hex key hash per index, partitioned across
@@ -104,35 +103,16 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
     key(hash)
   end
 
-  # Recursively sum the charged bytes (`Policy.charged_bytes/1`) of every
-  # *.body file under root. This is the on-disk realization of Admission's
-  # tracked bytes; the soft-cap invariant says it must stay at or under
-  # max_size_bytes.
-  defp total_body_bytes(root) do
-    walk_files(root)
-    |> Enum.filter(&String.ends_with?(&1, ".body"))
+  # The summed charged bytes (`Policy.charged_bytes/1`) of every entry file
+  # under root. This is the on-disk realization of Admission's tracked bytes;
+  # the soft-cap invariant says it must stay at or under max_size_bytes.
+  defp total_entry_bytes(root) do
+    root
+    |> CacheEntries.files()
     |> Enum.reduce(0, fn path, acc -> acc + Policy.charged_bytes(File.stat!(path).size) end)
   end
 
-  defp body_file_count(root) do
-    walk_files(root)
-    |> Enum.count(&String.ends_with?(&1, ".body"))
-  end
-
-  defp walk_files(path) do
-    case File.ls(path) do
-      {:ok, entries} ->
-        Enum.flat_map(entries, &walk_entry(path, &1))
-
-      {:error, _} ->
-        []
-    end
-  end
-
-  defp walk_entry(path, entry) do
-    child = Path.join(path, entry)
-    if File.dir?(child), do: walk_files(child), else: [child]
-  end
+  defp entry_file_count(root), do: root |> CacheEntries.files() |> length()
 
   setup context do
     root =
@@ -145,19 +125,19 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
   end
 
   describe "bytes_per_inode" do
-    # Eight 300-byte entries take 8 KiB of blocks each, 64 KiB in all.
+    # Eight 300-byte entries take a 4 KiB block each, 32 KiB in all.
     defp store_tiny_entries(opts) do
       start_supervised!(bounded_child_spec(opts))
 
       for index <- 1..8,
           do: put_entry(distinct_key(index), entry(String.duplicate("t", 300)), opts)
 
-      body_file_count(opts[:root])
+      entry_file_count(opts[:root])
     end
 
-    test "keeps at most one entry for each two inodes' worth of the cap", %{root: root} do
-      assert store_tiny_entries(root: root, max_size_bytes: 4 * 16_384) == 2
-      assert tracked_bytes(admission_pid(root)) == 2 * Policy.charged_bytes(300)
+    test "keeps at most one entry for each inode's worth of the cap", %{root: root} do
+      assert store_tiny_entries(root: root, max_size_bytes: 4 * 16_384) == 4
+      assert tracked_bytes(admission_pid(root)) == 4 * Policy.charged_bytes(300)
     end
 
     test "0 sets no entry limit", %{root: root} do
@@ -178,9 +158,8 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
     cache_key = key()
     assert :ok = put_entry(cache_key, entry("encoded image"), opts)
 
-    # Files landed on disk.
-    assert File.exists?(meta_path(root, cache_key))
-    assert File.exists?(body_path(root, cache_key, "encoded image"))
+    # The entry's file landed on disk.
+    assert stored_bodies(root, cache_key) == ["encoded image"]
 
     # Admission tracked the candidate.
     assert tracked_bytes(admission_pid(root)) == Policy.charged_bytes(byte_size("encoded image"))
@@ -189,7 +168,7 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
     assert hit.body == "encoded image"
   end
 
-  test "rejected (over-cap) entry deletes the written body and meta", %{root: root} do
+  test "rejected (over-cap) entry deletes the written file", %{root: root} do
     # max_size_bytes smaller than the entry forces {:reject, :over_cap}.
     opts = bounded_opts(root, max_size_bytes: 4)
     start_supervised!(bounded_child_spec(opts))
@@ -199,9 +178,8 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
     # request-path outcome; the bytes are still cleaned up below.
     assert {:ok, :rejected} = put_entry(cache_key, entry("this body is way over the cap"), opts)
 
-    # Both body and meta were cleaned up; nothing untracked remains.
-    refute File.exists?(meta_path(root, cache_key))
-    refute File.exists?(body_path(root, cache_key, "this body is way over the cap"))
+    # The file was cleaned up; nothing untracked remains.
+    assert CacheEntries.files(root) == []
 
     # No accounting for the rejected entry.
     assert tracked_bytes(admission_pid(root)) == 0
@@ -211,14 +189,34 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
 
   test "get/2 casts a hit descriptor to Admission, synthesizing tracking", %{root: root} do
     bounded = bounded_opts(root, max_size_bytes: 1_000_000)
-    start_supervised!(bounded_child_spec(bounded))
+
+    # Hold the startup scan until the hit is read, so the hit comes before
+    # the scan counts the entry, as on a cold boot.
+    prefix = [__MODULE__, :"scan_#{System.unique_integer([:positive])}"]
+    test = self()
+
+    :telemetry.attach(
+      {__MODULE__, prefix},
+      prefix ++ [:cache, :sweep, :start],
+      fn _event, _measurements, _metadata, _config ->
+        send(test, {:scan_started, self()})
+
+        receive do
+          :continue_scan -> :ok
+        end
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach({__MODULE__, prefix}) end)
+    start_supervised!(bounded_child_spec(bounded ++ [telemetry_prefix: prefix]))
+    assert_receive {:scan_started, scan}
 
     cache_key = key()
 
     # Place the entry on disk WITHOUT going through this root's Admission, so
-    # it is not yet tracking it (mirrors a cold-boot hit before the scan
-    # reaches the key): write it through a cache on a staging root and copy it
-    # into place.
+    # it is not yet tracking it: write it through a cache on a staging root
+    # and copy it into place.
     staging = root <> "_staging"
     on_exit(fn -> File.rm_rf!(staging) end)
 
@@ -238,6 +236,11 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
 
     # The async hit cast is handled before :sys.get_state/1 in tracked_bytes/1.
     assert tracked_bytes(pid) == Policy.charged_bytes(byte_size("encoded image"))
+
+    # The scan then finds the entry already counted.
+    send(scan, :continue_scan)
+    FileSystem.Admission.await_scan(pid)
+    assert tracked_bytes(pid) == Policy.charged_bytes(byte_size("encoded image"))
   end
 
   test "a write without an Admission process fails and leaves nothing on disk", %{root: root} do
@@ -248,8 +251,7 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
     cache_key = key()
     assert {:error, :admission_unavailable} = put_entry(cache_key, entry("encoded image"), opts)
 
-    refute File.exists?(meta_path(root, cache_key))
-    refute File.exists?(body_path(root, cache_key, "encoded image"))
+    assert CacheEntries.files(root) == []
     assert FileSystem.get(cache_key, opts) == :miss
   end
 
@@ -272,18 +274,18 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
       # once the cache fills; both clean up to a consistent on-disk state.
       assert put_entry(cache_key, entry(body), opts) in [:ok, {:ok, :rejected}]
       # commit_bounded admits synchronously, so disk is consistent here.
-      assert total_body_bytes(root) <= cap
+      assert total_entry_bytes(root) <= cap
     end
 
     # Final state: the cache filled and shed load — fewer than all 15 bodies
     # remain, and total usage is within the cap.
-    assert body_file_count(root) < count
-    assert total_body_bytes(root) <= cap
+    assert entry_file_count(root) < count
+    assert total_entry_bytes(root) <= cap
 
     # Admission's accounting agrees with the on-disk realization.
     tracked = tracked_bytes(admission_pid(root))
     assert tracked <= cap
-    assert tracked == total_body_bytes(root)
+    assert tracked == total_entry_bytes(root)
   end
 
   test "growing a cached body keeps disk usage within the cap", %{root: root} do
@@ -291,18 +293,19 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
     opts = bounded_opts(root, max_size_bytes: cap)
     start_supervised!(bounded_child_spec(opts))
 
-    original = String.duplicate("a", 4096)
-    replacement = String.duplicate("c", 3 * 4096)
+    # Each body leaves room in its last block for its metadata.
+    original = String.duplicate("a", 4096 - 1024)
+    replacement = String.duplicate("c", 3 * 4096 - 1024)
     cache_key = key()
 
     assert :ok = put_entry(cache_key, entry(original), opts)
-    assert :ok = put_entry(distinct_key(2), entry(String.duplicate("b", 4096)), opts)
+    assert :ok = put_entry(distinct_key(2), entry(String.duplicate("b", 4096 - 1024)), opts)
     missed(cache_key, opts)
     assert :ok = put_entry(cache_key, entry(replacement), opts)
 
-    assert total_body_bytes(root) <= cap
-    assert tracked_bytes(admission_pid(root)) == total_body_bytes(root)
-    refute File.exists?(body_path(root, cache_key, original))
+    assert total_entry_bytes(root) <= cap
+    assert tracked_bytes(admission_pid(root)) == total_entry_bytes(root)
+    assert stored_bodies(root, cache_key) == [replacement]
     assert {:hit, %{body: ^replacement}} = FileSystem.get(cache_key, opts)
   end
 
@@ -310,16 +313,17 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
     opts = bounded_opts(root, max_size_bytes: 2 * Policy.charged_bytes(4096) + 4096)
     start_supervised!(bounded_child_spec(opts))
 
-    assert :ok = put_entry(distinct_key(1), entry(String.duplicate("a", 4096)), opts)
-    assert :ok = put_entry(distinct_key(2), entry(String.duplicate("b", 4096)), opts)
+    # Each body leaves room in its last block for its metadata.
+    assert :ok = put_entry(distinct_key(1), entry(String.duplicate("a", 4096 - 1024)), opts)
+    assert :ok = put_entry(distinct_key(2), entry(String.duplicate("b", 4096 - 1024)), opts)
     candidate = distinct_key(3)
-    body = String.duplicate("c", 2 * 4096)
+    body = String.duplicate("c", 2 * 4096 - 1024)
 
     assert {:ok, :rejected} = put_entry(candidate, entry(body), opts)
     missed(candidate, opts)
     assert :ok = put_entry(candidate, entry(body), opts)
     remaining = Policy.charged_bytes(4096) + Policy.charged_bytes(2 * 4096)
-    assert total_body_bytes(root) == remaining
+    assert total_entry_bytes(root) == remaining
     assert tracked_bytes(admission_pid(root)) == remaining
     assert {:hit, %{body: ^body}} = FileSystem.get(candidate, opts)
   end
@@ -369,7 +373,7 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
     assert :ok in results
 
     assert tracked_bytes(pid) <= cap
-    assert total_body_bytes(root) == tracked_bytes(pid)
+    assert total_entry_bytes(root) == tracked_bytes(pid)
     assert {:hit, %{body: ^body}} = FileSystem.get(candidate, opts)
   end
 
@@ -380,7 +384,8 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
             max_runs: 30
           ) do
       cache_root = Path.join(root, Integer.to_string(System.unique_integer([:positive])))
-      cap = Policy.charged_bytes(100 * 1024)
+      # Room for the largest body and its metadata.
+      cap = Policy.charged_bytes(101 * 1024)
       opts = bounded_opts(cache_root, max_size_bytes: cap)
       start_supervised!(bounded_child_spec(opts), id: cache_root)
 
@@ -389,9 +394,9 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
         body = String.duplicate(Integer.to_string(index), size * 1024)
         result = put_entry(cache_key, entry(body), opts)
         assert result in [:ok, {:ok, :rejected}]
-        assert total_body_bytes(cache_root) <= cap
-        assert tracked_bytes(admission_pid(cache_root)) == total_body_bytes(cache_root)
-        assert tracked_hashes(admission_pid(cache_root)) == meta_hashes(cache_root)
+        assert total_entry_bytes(cache_root) <= cap
+        assert tracked_bytes(admission_pid(cache_root)) == total_entry_bytes(cache_root)
+        assert tracked_hashes(admission_pid(cache_root)) == entry_hashes(cache_root)
 
         # A rejected replacement keeps the entry it would have replaced,
         # unless an earlier write evicted it.
@@ -414,6 +419,7 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
   end
 
   test "a rejected replacement keeps the entry it would have replaced", %{root: root} do
+    # The popular body leaves room in its second block for its metadata.
     stored = Policy.charged_bytes(20) + Policy.charged_bytes(2 * 4096)
     opts = bounded_opts(root, max_size_bytes: stored + 4096)
     start_supervised!(bounded_child_spec(opts))
@@ -423,7 +429,7 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
     replacement = String.duplicate("b", 3 * 4096)
 
     assert :ok = put_entry(cache_key, entry(original), opts)
-    assert :ok = put_entry(popular, entry(String.duplicate("p", 2 * 4096)), opts)
+    assert :ok = put_entry(popular, entry(String.duplicate("p", 2 * 4096 - 1024)), opts)
 
     for _hit <- 1..2 do
       assert {:hit, _} = FileSystem.get(popular, opts)
@@ -432,26 +438,24 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
     # The replacement needs the popular entry's bytes and loses the gate.
     assert {:ok, :rejected} = put_entry(cache_key, entry(replacement), opts)
     assert {:hit, %{body: ^original}} = FileSystem.get(cache_key, opts)
-    refute File.exists?(body_path(root, cache_key, replacement))
-    assert total_body_bytes(root) == stored
+    assert stored_bodies(root, cache_key) == [original]
+    assert total_entry_bytes(root) == stored
     assert tracked_bytes(admission_pid(root)) == stored
   end
 
-  test "re-committing the same key with a new body deletes the old body", %{root: root} do
+  test "re-committing the same key with a new body deletes the old file", %{root: root} do
     opts = bounded_opts(root, max_size_bytes: 1_000_000)
     start_supervised!(bounded_child_spec(opts))
 
     cache_key = key()
     assert :ok = put_entry(cache_key, entry("first body"), opts)
-    assert File.exists?(body_path(root, cache_key, "first body"))
+    assert stored_bodies(root, cache_key) == ["first body"]
 
-    # Same key, new content → new body_sha256. The superseded body is deleted
-    # after the publish; the meta is rewritten in place.
+    # Same key, new content → a new entry file. The superseded file is
+    # deleted after the publish.
     assert :ok = put_entry(cache_key, entry("second body"), opts)
 
-    refute File.exists?(body_path(root, cache_key, "first body"))
-    assert File.exists?(body_path(root, cache_key, "second body"))
-    assert File.exists?(meta_path(root, cache_key))
+    assert stored_bodies(root, cache_key) == ["second body"]
 
     assert {:hit, hit} = FileSystem.get(cache_key, opts)
     assert hit.body == "second body"
@@ -492,14 +496,15 @@ defmodule ImagePipe.Cache.FileSystemBoundedTest do
   defp tracked_hashes(pid) do
     state = :sys.get_state(pid)
 
-    for {hash, _size, _cost, _body_sha256} <- :ets.tab2list(state.entries),
+    for {hash, _size, _cost, _body_sha256, _meta} <- :ets.tab2list(state.entries),
         into: MapSet.new(),
         do: Base.encode16(hash, case: :lower)
   end
 
-  defp meta_hashes(root) do
-    for path <- walk_files(root), String.ends_with?(path, ".meta"), into: MapSet.new() do
-      Path.basename(path, ".meta")
+  defp entry_hashes(root) do
+    for path <- CacheEntries.files(root), into: MapSet.new() do
+      {:ok, %{key_hash: hash}} = Store.parse_filename(Path.basename(path))
+      hash
     end
   end
 end

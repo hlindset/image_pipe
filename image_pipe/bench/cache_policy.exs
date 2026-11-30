@@ -445,6 +445,8 @@ defmodule CachePolicyBench do
     descriptor = %{
       key_hash: hash(request),
       size_bytes: size,
+      # About what an entry's stored metadata takes.
+      meta_bytes: 1024,
       body_sha256: "",
       cost_us: recorded_cost(cost_mode, cost, size)
     }

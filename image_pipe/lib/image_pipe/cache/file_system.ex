@@ -42,7 +42,7 @@ defmodule ImagePipe.Cache.FileSystem do
   @doc false
   defdelegate paths_from_hash(hash, opts), to: Store
   @doc false
-  defdelegate read_descriptor(path), to: Store
+  defdelegate read_metadata(path), to: Store
   @doc false
   defdelegate delete_victims(victims, opts), to: Store
   @doc false
@@ -124,14 +124,13 @@ defmodule ImagePipe.Cache.FileSystem do
          created_at: created_at,
          body_byte_size: body_byte_size,
          body_sha256: body_sha256,
-         body_filename: body_filename,
          cost_us: cost_us,
          debug: debug,
          representation: representation
        })
        when is_binary(content_type) and is_list(headers) and is_binary(created_at) and
               is_integer(body_byte_size) and body_byte_size >= 0 and is_binary(body_sha256) and
-              is_binary(body_filename) and is_integer(cost_us) and cost_us >= 0 do
+              is_integer(cost_us) and cost_us >= 0 do
     with :ok <- validate_metadata_debug(debug),
          :ok <- Entry.validate_content_type(content_type, representation),
          :ok <- validate_metadata_headers(headers) do
@@ -142,7 +141,6 @@ defmodule ImagePipe.Cache.FileSystem do
          created_at: created_at,
          body_byte_size: body_byte_size,
          body_sha256: body_sha256,
-         body_filename: body_filename,
          cost_us: cost_us,
          debug: debug,
          representation: representation

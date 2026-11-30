@@ -2,6 +2,7 @@ defmodule ImagePipe.CacheCostEvictionTest do
   use ExUnit.Case, async: true
 
   alias ImagePipe.Cache.FileSystem
+  alias ImagePipe.Cache.FileSystem.Store
   alias ImagePipe.Test.Caches
 
   setup do
@@ -101,6 +102,6 @@ defmodule ImagePipe.CacheCostEvictionTest do
 
   defp stored?(root, key) do
     {:ok, paths} = FileSystem.paths_from_hash(key, root: root)
-    File.exists?(paths.meta_path)
+    Store.entry_filenames(paths.dir, key) != []
   end
 end

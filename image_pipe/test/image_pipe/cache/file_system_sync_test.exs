@@ -20,7 +20,7 @@ defmodule ImagePipe.Cache.FileSystemSyncTest do
     {:ok, opts: opts, admission: admission}
   end
 
-  test "a committed body is synced to disk before it is renamed into place", %{
+  test "a committed entry is synced to disk before it is renamed into place", %{
     opts: opts,
     admission: admission
   } do
@@ -36,7 +36,7 @@ defmodule ImagePipe.Cache.FileSystemSyncTest do
     {:ok, state} = FileSystem.open_sink(key, metadata, opts)
     {:ok, state} = FileSystem.write_chunk(state, "encoded image", opts)
 
-    # The request syncs the body and Admission renames it, so both are traced
+    # The request syncs the entry and Admission renames it, so both are traced
     # and the calls are ordered by their timestamps.
     tracer = spawn_link(fn -> collect([]) end)
     traced = [self(), admission]
@@ -63,8 +63,8 @@ defmodule ImagePipe.Cache.FileSystemSyncTest do
     send(tracer, {:calls, self()})
     assert_receive {:calls, calls}
 
-    assert [:datasync, {:rename, body_path} | _meta] = calls
-    assert String.ends_with?(body_path, ".body")
+    assert [:datasync, {:rename, path}] = calls
+    assert String.ends_with?(path, ".entry")
     assert {:hit, entry} = FileSystem.get(key, opts)
     assert entry.body == "encoded image"
   end

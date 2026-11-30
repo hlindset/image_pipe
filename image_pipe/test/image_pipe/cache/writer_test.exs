@@ -98,7 +98,7 @@ defmodule ImagePipe.Cache.WriterTest do
 
   test "stores a write larger than the cache's pending limit when it's the only one", ctx do
     # The pending limit is a twentieth of max_size_bytes: 1,228 bytes.
-    opts = cache_opts(ctx, max_size_bytes: 2 * Policy.charged_bytes(5_000), bytes_per_inode: 0)
+    opts = cache_opts(ctx, max_size_bytes: 24_576, bytes_per_inode: 0)
     sink = Cache.open_sink(key(), {:complete_body, @content_type}, [], opts)
     sink = Cache.write_chunk(sink, String.duplicate("x", 1_000), opts)
     sink = Cache.write_chunk(sink, String.duplicate("x", 4_000), opts)
@@ -112,7 +112,7 @@ defmodule ImagePipe.Cache.WriterTest do
 
   test "a write past the pending limit doesn't hold up other writes", ctx do
     # The pending limit is a twentieth of max_size_bytes: 1,228 bytes.
-    opts = cache_opts(ctx, max_size_bytes: 2 * Policy.charged_bytes(5_000), bytes_per_inode: 0)
+    opts = cache_opts(ctx, max_size_bytes: 24_576, bytes_per_inode: 0)
     large = Cache.open_sink(key("a"), {:complete_body, @content_type}, [], opts)
     large = Cache.write_chunk(large, String.duplicate("x", 1_000), opts)
     large = Cache.write_chunk(large, String.duplicate("x", 2_000), opts)
@@ -133,7 +133,7 @@ defmodule ImagePipe.Cache.WriterTest do
 
   test "drops a write whose unfinished bytes would pass the cache's limit", ctx do
     # The pending limit is a twentieth of max_size_bytes: 1,228 bytes.
-    opts = cache_opts(ctx, max_size_bytes: 2 * Policy.charged_bytes(5_000), bytes_per_inode: 0)
+    opts = cache_opts(ctx, max_size_bytes: 24_576, bytes_per_inode: 0)
     first = Cache.open_sink(key("a"), {:complete_body, @content_type}, [], opts)
     first = Cache.write_chunk(first, String.duplicate("x", 1_000), opts)
     second = Cache.open_sink(key("b"), {:complete_body, @content_type}, [], opts)
@@ -343,5 +343,5 @@ defmodule ImagePipe.Cache.WriterTest do
     pid
   end
 
-  defp stored_bodies(root), do: Path.wildcard(Path.join(root, "**/*.body"))
+  defp stored_bodies(root), do: Path.wildcard(Path.join(root, "**/*.entry"))
 end

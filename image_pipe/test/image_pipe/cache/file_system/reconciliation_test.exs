@@ -6,7 +6,6 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
   alias ImagePipe.Cache.FileSystem
   alias ImagePipe.Cache.FileSystem.Admission
   alias ImagePipe.Cache.FileSystem.Policy
-  alias ImagePipe.Cache.FileSystem.Store
   alias ImagePipe.Cache.Key
   alias ImagePipe.Test.Caches
 
@@ -31,7 +30,7 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
       batches = batches(pid, [])
       assert Enum.all?(batches, &(&1 <= limit))
       assert Enum.sum(batches) == count - cap_entries
-      assert length(Path.wildcard(Path.join(root, "**/*.body"))) == cap_entries
+      assert length(Path.wildcard(Path.join(root, "**/*.entry"))) == cap_entries
       assert stored_bytes(pid) == cap_entries * Policy.charged_bytes(4)
     end
   end
@@ -81,7 +80,7 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
 
   test "the startup sweep ends before the scan reconciles", ctx do
     Enum.each(1..3, &seed_entry(key(&1), "body", ctx.root))
-    orphan = orphan_body(ctx.root)
+    orphan = stale_temp(ctx.root)
     gate = attach_batches(ctx.prefix, self(), true)
     attach_sweep(ctx.prefix, self())
     pid = start_cache(opts(ctx.root, ctx.prefix, Policy.charged_bytes(4)), 1)
@@ -141,14 +140,14 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
       assert %{bytes: bytes, max_bytes: max_bytes} = Admission.usage(pid, 1_000)
       assert max_bytes == 9 * Policy.charged_bytes(4)
       assert bytes == max_bytes
-      assert length(Path.wildcard(Path.join(ctx.root, "**/*.body"))) == 9
+      assert length(Path.wildcard(Path.join(ctx.root, "**/*.entry"))) == 9
     end
 
     test "lowers the entry limit a tenth below the stored entries", ctx do
       opts = Keyword.put(opts(ctx.root, ctx.prefix, 1_000_000), :bytes_per_inode, 16_384)
       pid = start_cache(opts, 64)
       assert :ok = Admission.await_scan(pid)
-      assert :sys.get_state(pid).max_entries == 30
+      assert :sys.get_state(pid).max_entries == 61
 
       Admission.out_of_space(pid)
 
@@ -250,16 +249,14 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
     on_exit(fn -> :telemetry.detach(handler) end)
   end
 
-  defp orphan_body(root) do
+  # A temp file a writer that died left behind, past the sweep's grace period.
+  defp stale_temp(root) do
     {:ok, paths} = FileSystem.paths(key(:orphan), root: root)
     File.mkdir_p!(paths.dir)
-
-    orphan =
-      Path.join(paths.dir, Store.body_filename(paths.hash, String.duplicate("a", 64), 6, 0))
-
-    File.write!(orphan, "orphan")
-    File.touch!(orphan, System.os_time(:second) - 7200)
-    orphan
+    temp = Path.join(paths.dir, ".#{paths.hash}.Ab_c-dE.tmp")
+    File.write!(temp, "orphan")
+    File.touch!(temp, System.os_time(:second) - 7200)
+    temp
   end
 
   defp detach_batches(prefix), do: :telemetry.detach({__MODULE__, prefix})

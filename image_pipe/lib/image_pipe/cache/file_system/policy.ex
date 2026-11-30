@@ -4,31 +4,35 @@ defmodule ImagePipe.Cache.FileSystem.Policy do
   @type descriptor :: %{
           required(:key_hash) => binary(),
           required(:size_bytes) => non_neg_integer(),
+          required(:meta_bytes) => pos_integer(),
           required(:cost_us) => non_neg_integer(),
           optional(atom()) => term()
         }
 
   @block 4096
-  @files_per_entry 2
 
   @doc false
   def default_bytes_per_inode, do: 16_384
 
   @doc """
-  The bytes an entry counts against the cap: its body rounded up to whole
-  4 KiB blocks, plus one block for its metadata file. Filesystems allocate
-  whole blocks, so a 30-byte BlurHash takes as much disk as a 4 KiB body,
-  and the charge also bounds how many tiny entries a cap holds. Erlang can't
-  read a filesystem's block size, so 4 KiB, the default on ext4, XFS, and
-  APFS, is assumed.
+  The bytes an entry counts against the cap, from its file's length: the
+  body and the metadata after it, rounded up together to whole 4 KiB
+  blocks. Filesystems allocate whole blocks, so a 30-byte BlurHash takes as
+  much disk as a 4 KiB body. Erlang can't read a filesystem's block size,
+  so 4 KiB, the default on ext4, XFS, and APFS, is assumed.
   """
-  @spec charged_bytes(non_neg_integer()) :: pos_integer()
-  def charged_bytes(size_bytes), do: div(size_bytes + @block - 1, @block) * @block + @block
+  @spec charged_bytes(pos_integer()) :: pos_integer()
+  def charged_bytes(file_bytes) when file_bytes > 0,
+    do: div(file_bytes + @block - 1, @block) * @block
+
+  @doc "The bytes `descriptor`'s entry counts against the cap (see `charged_bytes/1`)."
+  @spec charged(descriptor()) :: pos_integer()
+  def charged(%{size_bytes: size, meta_bytes: meta}), do: charged_bytes(size + meta)
 
   @doc """
   The most entries a cache of `max_size_bytes` keeps, so that its files need
   no more inodes than a filesystem with one inode per `bytes_per_inode` has
-  for that many bytes. Each entry is two files. A filesystem with a fixed
+  for that many bytes. Each entry is one file. A filesystem with a fixed
   inode count, such as ext4, runs out of files at one per `bytes_per_inode`
   of its size, and Erlang can't read that count, so `bytes_per_inode` comes
   from the cache option. `0` means no limit.
@@ -37,7 +41,7 @@ defmodule ImagePipe.Cache.FileSystem.Policy do
   def max_entries(_max_size_bytes, 0), do: :infinity
 
   def max_entries(max_size_bytes, bytes_per_inode),
-    do: max(div(max_size_bytes, @files_per_entry * bytes_per_inode), 1)
+    do: max(div(max_size_bytes, bytes_per_inode), 1)
 
   @doc """
   Compute the cost-aware score for an entry given its frequency.
@@ -48,8 +52,8 @@ defmodule ImagePipe.Cache.FileSystem.Policy do
   fallback that collapses scoring to freq alone).
   """
   @spec score(descriptor(), non_neg_integer()) :: float()
-  def score(%{cost_us: cost_us, size_bytes: size_bytes}, freq) do
-    charged = charged_bytes(size_bytes)
+  def score(%{cost_us: cost_us} = descriptor, freq) do
+    charged = charged(descriptor)
     effective_cost = if cost_us > 0, do: cost_us, else: charged
     freq * effective_cost / charged
   end
@@ -75,7 +79,7 @@ defmodule ImagePipe.Cache.FileSystem.Policy do
     {numerator, denominator} =
       Enum.reduce(victims, {0, 0}, fn v, {num, den} ->
         freq = freq_fn.(v.key_hash)
-        charged = charged_bytes(v.size_bytes)
+        charged = charged(v)
         effective_cost = if v.cost_us > 0, do: v.cost_us, else: charged
         {num + freq * effective_cost, den + charged}
       end)

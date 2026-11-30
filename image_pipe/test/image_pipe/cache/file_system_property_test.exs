@@ -18,10 +18,7 @@ defmodule ImagePipe.Cache.FileSystemPropertyTest do
 
       assert {:ok, paths} = FileSystem.paths(key(hash), root: root)
 
-      assert Enum.all?(
-               Map.values(Map.take(paths, [:dir, :meta_path])),
-               &under_root?(&1, root)
-             )
+      assert under_root?(paths.dir, root)
     end
   end
 
@@ -99,7 +96,7 @@ defmodule ImagePipe.Cache.FileSystemPropertyTest do
   end
 
   property "arbitrary metadata bytes do not crash get" do
-    check all metadata_bytes <- binary(max_length: 2_048),
+    check all metadata_bytes <- binary(min_length: 1, max_length: 2_048),
               body <- binary(max_length: 128),
               max_runs: 100 do
       root = unique_root()
@@ -109,8 +106,17 @@ defmodule ImagePipe.Cache.FileSystemPropertyTest do
         cache_key = key()
         assert {:ok, paths} = FileSystem.paths(cache_key, root: root)
         File.mkdir_p!(paths.dir)
-        File.write!(Path.join(paths.dir, body_filename(cache_key, body)), body)
-        File.write!(paths.meta_path, metadata_bytes)
+
+        filename =
+          Store.entry_filename(
+            cache_key.hash,
+            body_sha256(body),
+            byte_size(body),
+            0,
+            byte_size(metadata_bytes)
+          )
+
+        File.write!(Path.join(paths.dir, filename), [body, metadata_bytes])
 
         assert {:error, _reason} =
                  FileSystem.get(cache_key, root: root, max_size_bytes: @max_size_bytes)
@@ -151,8 +157,6 @@ defmodule ImagePipe.Cache.FileSystemPropertyTest do
     :crypto.hash(:sha256, body)
     |> Base.encode16(case: :lower)
   end
-
-  defp body_filename(cache_key, body), do: "#{cache_key.hash}.#{body_sha256(body)}.body"
 
   defp allowed_header do
     map(

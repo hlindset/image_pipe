@@ -9,10 +9,10 @@ defmodule ImagePipe.PlugTest do
 
   @slow_origin_ci_load_timeout 10_000
 
-  alias ImagePipe.Cache.FileSystem.Store
   alias ImagePipe.PlugTest.LargeBodyOrigin
   alias ImagePipe.PlugTest.LargeImageOrigin
   alias ImagePipe.SourceTest.RootHTTPAdapter
+  alias ImagePipe.Test.CacheEntries
   alias ImagePipe.Test.CacheObserver
   alias ImagePipe.Test.Caches
   alias ImagePipe.Test.DecodeOpens
@@ -1454,8 +1454,7 @@ defmodule ImagePipe.PlugTest do
     observed = observed(counting_origin_opts())
     {_stored, hash} = prime_cache(conn(:get, "/format=jpeg/src/images/beach.jpg"), observed)
 
-    {:ok, %{meta_path: meta_path}} = Store.paths_from_hash(hash, observed[:cache])
-    File.write!(meta_path, "not cache metadata")
+    CacheEntries.corrupt_metadata!(CacheEntries.file!(observed[:cache], hash))
 
     conn =
       conn(:get, "/format=jpeg/src/images/beach.jpg")

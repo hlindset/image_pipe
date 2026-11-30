@@ -6,6 +6,7 @@ defmodule ImagePipe.API.CacheStatsWireTest do
   alias ImagePipe.Cache.FileSystem.Admission
   alias ImagePipe.Cache.FileSystem.Owner
   alias ImagePipe.Cache.FileSystem.Store
+  alias ImagePipe.Test.CacheEntries
   alias ImagePipe.Test.Caches
 
   setup context do
@@ -106,8 +107,8 @@ defmodule ImagePipe.API.CacheStatsWireTest do
   test "counts an entry it can't read as a read error and a miss", %{opts: opts} do
     assert get("/w=12/format=png/src/https://origin.test/a.png", opts) == 200
 
-    for meta <- Path.wildcard(Path.join(opts[:cache][:root], "**/*.meta")),
-        do: File.write!(meta, "not metadata")
+    for path <- CacheEntries.files(opts[:cache][:root]),
+        do: CacheEntries.corrupt_metadata!(path)
 
     assert get("/w=12/format=png/src/https://origin.test/a.png", opts) == 200
 

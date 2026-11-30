@@ -224,7 +224,7 @@ defmodule ImagePipe.Plug.StreamAbortWireTest do
 
   defp body_files(config, hash) do
     {:ok, %{dir: dir}} = FileSystem.paths_from_hash(hash, Keyword.fetch!(config, :cache))
-    Path.wildcard(Path.join(dir, hash <> ".*.body"))
+    Path.wildcard(Path.join(dir, hash <> ".*.entry"))
   end
 
   defp config(extra) do

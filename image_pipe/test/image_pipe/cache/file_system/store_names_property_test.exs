@@ -4,13 +4,14 @@ defmodule ImagePipe.Cache.FileSystem.StoreNamesPropertyTest do
 
   alias ImagePipe.Cache.FileSystem.Store
 
-  property "a body filename parses back to its parts" do
+  property "an entry filename parses back to its parts" do
     check all hash <- hex64(),
               body_sha256 <- hex64(),
               size <- non_negative_integer(),
-              cost <- non_negative_integer() do
-      name = Store.body_filename(hash, body_sha256, size, cost)
-      row = {decode(hash), size, cost, decode(body_sha256)}
+              cost <- non_negative_integer(),
+              meta <- positive_integer() do
+      name = Store.entry_filename(hash, body_sha256, size, cost, meta)
+      row = {decode(hash), size, cost, decode(body_sha256), meta}
 
       assert {:ok,
               %{
@@ -18,11 +19,12 @@ defmodule ImagePipe.Cache.FileSystem.StoreNamesPropertyTest do
                 body_sha256: ^body_sha256,
                 size_bytes: ^size,
                 cost_us: ^cost,
-                body_filename: ^name
-              }} = Store.parse_body_filename(name)
+                meta_bytes: ^meta,
+                filename: ^name
+              }} = Store.parse_filename(name)
 
-      assert Store.body_row(name) == {:ok, row}
-      assert Store.classify(name) == {:body, hash, row}
+      assert Store.entry_row(name) == {:ok, row}
+      assert Store.classify(name) == {:entry, hash, row}
     end
   end
 
@@ -37,36 +39,37 @@ defmodule ImagePipe.Cache.FileSystem.StoreNamesPropertyTest do
           do: {hash, replace_at(body_sha256, position, char)},
           else: {replace_at(hash, position, char), body_sha256}
 
-      name = Store.body_filename(hash, body_sha256, 10, 20)
+      name = Store.entry_filename(hash, body_sha256, 10, 20, 30)
 
-      assert Store.parse_body_filename(name) == {:error, :invalid_body_filename}
-      assert Store.body_row(name) == :error
+      assert Store.parse_filename(name) == {:error, :invalid_filename}
+      assert Store.entry_row(name) == :error
       assert Store.classify(name) == :unrelated
     end
   end
 
-  property "a size or cost that isn't plain digits is rejected" do
+  property "a size, cost, or metadata length that isn't plain digits is rejected" do
     check all hash <- hex64(),
               body_sha256 <- hex64(),
               digits <- string(?0..?9, min_length: 1),
               bad <- member_of(["", "-" <> digits, "+" <> digits, digits <> "x", "1.5", " 1"]),
-              in_cost? <- boolean() do
-      {size, cost} = if in_cost?, do: {digits, bad}, else: {bad, digits}
-      name = "#{hash}.#{body_sha256}.#{size}.#{cost}.body"
+              field <- member_of([:size, :cost, :meta]) do
+      fields = %{size: digits, cost: digits, meta: "1" <> digits} |> Map.put(field, bad)
+      name = "#{hash}.#{body_sha256}.#{fields.size}.#{fields.cost}.#{fields.meta}.entry"
 
-      assert Store.parse_body_filename(name) == {:error, :invalid_body_filename}
-      assert Store.body_row(name) == :error
+      assert Store.parse_filename(name) == {:error, :invalid_filename}
+      assert Store.entry_row(name) == :error
       assert Store.classify(name) == :unrelated
     end
   end
 
-  test "classifies metadata, temp, and digest-only body names" do
+  test "classifies temp, legacy, and unrelated names" do
     hash = String.duplicate("a", 64)
     body_sha256 = String.duplicate("b", 64)
 
-    assert Store.classify(hash <> ".meta") == {:meta, hash}
     assert Store.classify(".#{hash}.Ab_c-dE.tmp") == :temp
-    assert Store.classify("#{hash}.#{body_sha256}.body") == {:body, hash, nil}
+    assert Store.classify(hash <> ".meta") == :legacy
+    assert Store.classify("#{hash}.#{body_sha256}.body") == :legacy
+    assert Store.classify("#{hash}.#{body_sha256}.10.20.body") == :legacy
 
     for name <- [
           String.upcase(hash) <> ".meta",
@@ -74,7 +77,8 @@ defmodule ImagePipe.Cache.FileSystem.StoreNamesPropertyTest do
           ".#{hash}..tmp",
           ".#{hash}.a.b.tmp",
           ".image-pipe-Ab_c-dE.tmp",
-          "#{hash}.#{String.upcase(body_sha256)}.body",
+          "#{hash}.#{body_sha256}.10.20.0.entry",
+          "#{hash}.#{body_sha256}.10.20.entry",
           "aa"
         ],
         do: assert(Store.classify(name) == :unrelated, name)

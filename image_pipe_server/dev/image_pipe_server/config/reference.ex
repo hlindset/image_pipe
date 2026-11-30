@@ -68,12 +68,14 @@ defmodule ImagePipeServer.Config.Reference do
         "`output.max_remembered_bytes` is how many bytes of recently served bodies of " <>
         "64 KB or less the cache keeps in memory. Set it to `0` when `output.root` is on a " <>
         "`tmpfs`, where those bodies would be held in memory twice. " <>
-        "`output.bytes_per_inode` limits the cache to `output.max_size_bytes` divided by " <>
-        "twice this many entries, since each entry takes two files. A cache no larger than " <>
-        "its disk, with a value that matches it, then can't use up the disk's inodes. The " <>
+        "`output.bytes_per_inode` caps the number of entries at `output.max_size_bytes` " <>
+        "divided by `output.bytes_per_inode`, since each entry takes one file. If " <>
+        "`output.max_size_bytes` is no larger than the disk and `output.bytes_per_inode` " <>
+        "is the disk's size divided by its inodes, the entry limit keeps the cache's " <>
+        "files within the disk's inodes. The " <>
         "default, `16384`, suits " <>
         "ext4 from 512 MiB to 4 TiB formatted with its defaults. Set it to `0` when " <>
-        "`output.root` is on XFS, btrfs, ZFS, or a `tmpfs`. See " <>
+        "`output.root` is on XFS, btrfs, or ZFS. See " <>
         "[inodes](../../image_pipe/docs/cache.md#inodes).",
     processing:
       "Defaults and limits for every image the server processes. The limits on " <>

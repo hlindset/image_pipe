@@ -215,7 +215,7 @@ defmodule ImagePipe.Telemetry.Logger do
 
   defp quiet_pass?(metadata) do
     Enum.all?(
-      [:temps, :bodies, :unreadable, :legacy, :staged],
+      [:temps, :replaced, :unreadable, :legacy, :staged],
       &(Map.get(metadata, &1, 0) == 0)
     )
   end

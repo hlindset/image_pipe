@@ -41,7 +41,7 @@ defmodule ImagePipe.Telemetry.Trace.Handler do
     :entry,
     # files a sweep removed, per kind
     :temps,
-    :bodies,
+    :replaced,
     :unreadable,
     :legacy,
     :staged,

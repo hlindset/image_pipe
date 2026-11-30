@@ -654,12 +654,14 @@ The default Logger logs a check that deleted nothing at `:debug`.
 - Stop metadata:
   - `:result` (atom): `:ok`.
   - `:bytes` (integer): total size of the deleted files.
-  - For the cache, `:temps` and `:bodies` (integer): how many temporary
-    writes and bodies no metadata named were deleted.
-  - For the cache, `:unreadable` (integer): how many metadata files the cache
-    can't read were deleted. Their bodies are counted in `:bodies`.
+  - For the cache, `:temps` (integer): how many temporary writes were
+    deleted.
+  - For the cache, `:replaced` (integer): how many entry files were deleted
+    because a newer file for the same entry replaced them.
+  - For the cache, `:unreadable` (integer): how many entries whose metadata
+    the cache can't read were deleted.
   - For the cache, `:legacy` (integer): how many files of entries stored in
-    the two-level layout of ImagePipe 0.7.0 and earlier were deleted.
+    the layout of ImagePipe 0.7.0 and earlier were deleted.
   - For `:staging`, `:staged` (integer): how many staged originals were
     deleted.
 

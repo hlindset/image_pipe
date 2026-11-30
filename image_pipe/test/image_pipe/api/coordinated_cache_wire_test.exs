@@ -240,7 +240,7 @@ defmodule ImagePipe.API.CoordinatedCacheWireTest do
       assert {:ok, _} = run(shared, IP.URL.new(), input)
     end
 
-    assert Path.wildcard(Path.join(root, "**/*.body")) == []
+    assert Path.wildcard(Path.join(root, "**/*.entry")) == []
 
     for inputs <- [
           [unknown: "secret"],
@@ -251,7 +251,7 @@ defmodule ImagePipe.API.CoordinatedCacheWireTest do
     end
 
     refute_received {:origin, _, _}
-    assert Path.wildcard(Path.join(root, "**/*.body")) == []
+    assert Path.wildcard(Path.join(root, "**/*.entry")) == []
   end
 
   test "native execution honors no-store and rejects expiry before source or cache access", %{
@@ -267,7 +267,7 @@ defmodule ImagePipe.API.CoordinatedCacheWireTest do
              )
 
     refute_received {:origin, _, _}
-    assert Path.wildcard(Path.join(root, "**/*.body")) == []
+    assert Path.wildcard(Path.join(root, "**/*.entry")) == []
     Agent.update(state, &%{&1 | control: "no-store"})
     assert {:ok, _} = native(shared, 12)
     assert_receive {:origin, _, []}

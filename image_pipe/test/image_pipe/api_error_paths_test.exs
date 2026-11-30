@@ -16,13 +16,13 @@ defmodule ImagePipe.APIErrorPathsTest do
   import Plug.Conn
   import Plug.Test
 
-  alias ImagePipe.Cache.FileSystem
   alias ImagePipe.Cache.Key
   alias ImagePipe.Delivery
   alias ImagePipe.Delivery.Coordinator
   alias ImagePipe.Output.Resolved
   alias ImagePipe.SourceTest.RootHTTPAdapter
   alias ImagePipe.Telemetry.RequestContext
+  alias ImagePipe.Test.CacheEntries
   alias ImagePipe.Test.CacheObserver
   alias ImagePipe.Test.Caches
   alias ImagePipe.Test.Delivery.SessionProbe
@@ -430,10 +430,7 @@ defmodule ImagePipe.APIErrorPathsTest do
       assert get("/w=64/src/images/cat.jpg", config).status == 200
       assert_received {:cache_put, hash, _body}
 
-      {:ok, %{meta_path: meta_path}} =
-        FileSystem.paths_from_hash(hash, Keyword.fetch!(config, :cache))
-
-      File.write!(meta_path, "not cache metadata")
+      CacheEntries.corrupt_metadata!(CacheEntries.file!(Keyword.fetch!(config, :cache), hash))
 
       log =
         capture_log(fn ->
