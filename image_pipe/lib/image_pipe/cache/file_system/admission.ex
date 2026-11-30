@@ -208,13 +208,14 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
   def await_scan(server, timeout \\ 5_000), do: GenServer.call(server, :await_scan, timeout)
 
   @doc """
-  The stored bytes and entries, the size cap, and whether the startup scan
-  is still counting the entries on disk.
+  The stored bytes and entries, the size cap, the entry limit (`nil` without
+  one), and whether the startup scan is still counting the entries on disk.
   """
   @spec usage(GenServer.server(), timeout()) :: %{
           bytes: non_neg_integer(),
           entries: non_neg_integer(),
           max_bytes: pos_integer(),
+          max_entries: pos_integer() | nil,
           counting?: boolean()
         }
   def usage(server, timeout), do: GenServer.call(server, :usage, timeout)
@@ -422,6 +423,7 @@ defmodule ImagePipe.Cache.FileSystem.Admission do
       bytes: state.stored_bytes,
       entries: entry_count(state),
       max_bytes: state.max_size_bytes,
+      max_entries: if(state.max_entries != :infinity, do: state.max_entries),
       counting?: not state.counted?,
       remembered_entries: Memo.size(state.root),
       max_remembered_entries: Memo.limit(state.root),

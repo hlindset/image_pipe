@@ -147,13 +147,12 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
       opts = Keyword.put(opts(ctx.root, ctx.prefix, 1_000_000), :bytes_per_inode, 16_384)
       pid = start_cache(opts, 64)
       assert :ok = Admission.await_scan(pid)
-      assert :sys.get_state(pid).max_entries == 61
+      assert %{max_entries: 61} = Admission.usage(pid, 1_000)
 
       Admission.out_of_space(pid)
 
       assert_receive {:out_of_space_eviction, ^pid, 1}
-      assert :sys.get_state(pid).max_entries == 9
-      assert %{entries: 9} = Admission.usage(pid, 1_000)
+      assert %{entries: 9, max_entries: 9} = Admission.usage(pid, 1_000)
     end
 
     test "leaves a cache without an entry limit without one", ctx do
@@ -163,7 +162,7 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
       Admission.out_of_space(pid)
 
       assert_receive {:out_of_space_eviction, ^pid, 1}
-      assert :sys.get_state(pid).max_entries == :infinity
+      assert %{max_entries: nil} = Admission.usage(pid, 1_000)
     end
 
     test "lowers the cap again only after the cooldown", ctx do

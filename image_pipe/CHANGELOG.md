@@ -14,7 +14,8 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   lowering it keeps existing URLs working.
 - The new `bytes_per_inode` option for a file system cache sets the bytes
   each inode stands for on the cache's disk (default 16,384), from which
-  the cache takes its limit on entries. See
+  the cache takes its limit on entries. `ImagePipe.cache_stats/1` reports
+  the limit as `:max_entries` (`nil` when `bytes_per_inode` is `0`). See
   [Inodes](docs/cache.md#inodes).
 
 ### Changed

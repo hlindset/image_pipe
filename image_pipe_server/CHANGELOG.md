@@ -5,6 +5,16 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `/stats` reports `disk_inodes_free` and `disk_inodes_total`, the free and
+  total inodes of the filesystem that holds the cache's `root`, and
+  `/metrics` reports them as `image_pipe_cache_disk_inodes_free` and
+  `image_pipe_cache_disk_inodes_total`. Both are `null`, and left out of
+  `/metrics`, when `df -i` fails or on a filesystem that reports no inode
+  total, such as btrfs.
+  See [cache stats](docs/server-deployment.md#cache-stats).
+
 ## [0.7.0] - 2026-11-12
 
 ### Added

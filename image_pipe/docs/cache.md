@@ -328,7 +328,9 @@ finds the disk full lowers the limit (see
 [Eviction and startup scan](#eviction-and-startup-scan)). The limit is reached only when the entries
 average less than 16 KiB of disk each. To store a new entry past it, the
 cache evicts the entry least worth keeping, as it does for
-[bytes](#eviction-and-startup-scan).
+[bytes](#eviction-and-startup-scan). To see how close the cache is to the
+limit, compare `:entries` with `:max_entries` in the
+[usage](#usage-and-hit-rate).
 
 Set `bytes_per_inode` for the disk under `root`:
 
@@ -424,8 +426,8 @@ expensive.
   scan has counted the entries, or while an eviction runs, don't lower them.
 - The cache logs a warning each time it lowers the limits. The lowered
   limits hold until the [cache process](#cache-process-and-restarts) restarts.
-  While the process is available, `:max_bytes` in the
-  [usage](#usage-and-hit-rate) reports the lowered cap.
+  While the process is available, `:max_bytes` and `:max_entries` in the
+  [usage](#usage-and-hit-rate) report the lowered limits.
 
 A write that waits more than 5 seconds for the cache process is reported as
 a [cache write](telemetry-events.md#cache-write) error with
@@ -458,9 +460,12 @@ The admission and eviction telemetry events are listed in
 ## Usage and hit rate
 
 `ImagePipe.cache_stats/1` returns an `:output` entry for `cache`, with the
-cache's `:bytes`, `:entries`, and `:max_bytes`, and its `:hits`, `:misses`,
-`:read_errors`, and `:write_errors` since the VM started:
+cache's `:bytes`, `:entries`, `:max_bytes`, and `:max_entries`, and its
+`:hits`, `:misses`, `:read_errors`, and `:write_errors` since the VM
+started:
 
+- `:max_entries` is the cache's limit on entries (see [inodes](#inodes)),
+  or `nil` when `bytes_per_inode` is `0`.
 - Each request counts once: a hit when the processed image is served from
   the cache, a miss when it's made.
 - A read error is a stored entry the cache couldn't read. The request
@@ -478,5 +483,6 @@ another node [owns](#cache-root-owner-file) isn't used by this node, so its
 entry has only `refused: true` and `:max_bytes`. A cache whose process is
 restarting, or busy for more than a second, can't report its size. Its
 entry has `available: false`, `refused: false`, `:max_bytes`, and the
-lookup counts, but no `:bytes`, `:entries`, or `:counting?`. Every other
-entry has `available: true` and `refused: false`.
+lookup counts, but no `:bytes`, `:entries`, `:max_entries`, or
+`:counting?`. Every other entry has `available: true` and
+`refused: false`.

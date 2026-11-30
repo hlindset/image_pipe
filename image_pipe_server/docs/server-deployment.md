@@ -280,8 +280,8 @@ Whether a response is cached also depends on its source:
 ### Cache stats
 
 `GET /stats` reports the bytes and entries each cache holds, how often
-requests find what they need in the cache, the space left on the cache's
-disk, how many originals the server remembers in memory, and what slow
+requests find what they need in the cache, the space and inodes left on
+the cache's disk, how many originals the server remembers in memory, and what slow
 clients hold.
 `GET /metrics` reports the same numbers for Prometheus.
 
@@ -309,13 +309,15 @@ curl -H "Authorization: Bearer 3b9f6c1e8a2d4f7b0c5e9a1d6f2b8c4e" http://localhos
 ```json
 {
   "output": {
-    "bytes": 812345678, "max_bytes": 1073741824, "entries": 5120,
+    "bytes": 812345678, "max_bytes": 1073741824,
+    "entries": 5120, "max_entries": 65536,
     "counting": false, "hits": 9120, "misses": 1310, "read_errors": 0,
     "write_errors": 0,
     "remembered_entries": 3100, "max_remembered_entries": 21474,
     "remembered_bytes": 41943040, "max_remembered_bytes": 67108864,
     "available": true, "refused": false,
     "disk_free_bytes": 40213000000, "disk_total_bytes": 107374182400,
+    "disk_inodes_free": 6548000, "disk_inodes_total": 6553600,
     "disk_age_seconds": 4
   },
   "originals": { "entries": 4800, "max_entries": 21474 },
@@ -357,24 +359,43 @@ curl -H "Authorization: Bearer 3b9f6c1e8a2d4f7b0c5e9a1d6f2b8c4e" http://localhos
 - `counting` is `true` for a short time after startup, while the cache
   counts the entries an earlier run left on disk. Until then, `bytes` and
   `entries` leave out the ones it hasn't reached.
+- `max_entries` is the most entries the cache keeps:
+  `output.max_size_bytes` divided by
+  [`output.bytes_per_inode`](server-configuration.md#cache), or lower after
+  a write found the disk full. It is `null` when `bytes_per_inode` is `0`, and `/metrics` then leaves out
+  `image_pipe_cache_max_entries`.
 - `disk_free_bytes` and `disk_total_bytes` are for the filesystem that
   holds the cache's `root` directory, such as the volume mounted there.
+  `disk_inodes_free` and `disk_inodes_total` are that filesystem's inodes.
   The server reads them with `df` every 15 seconds, and both endpoints
-  answer with the last sizes it read. `disk_age_seconds` is how many
+  answer with the last numbers it read. `disk_age_seconds` is how many
   seconds ago that was. It grows past 15 when `df` fails or hangs, such as
-  on a network volume that stopped answering. All three are `null` until
-  the first read succeeds.
+  on a network volume that stopped answering. All five are `null` until
+  the first read succeeds. The inode counts are also `null` when
+  `df -i` fails, or on a filesystem that reports no inode total, such as
+  btrfs.
+- When `entries` nears `max_entries` while `bytes` is well below
+  `max_bytes`, the cache is evicting to stay under its entry limit, not
+  its size. When `disk_inodes_free` nears zero while `disk_free_bytes` is
+  still high, the disk is running out of inodes. In both cases, set
+  [`output.bytes_per_inode`](server-configuration.md#cache) to match the
+  disk. [Inodes](../../image_pipe/docs/cache.md#inodes) explains how. In `/metrics` these are
+  `image_pipe_cache_entries`, `image_pipe_cache_max_entries`,
+  `image_pipe_cache_disk_inodes_free`, and
+  `image_pipe_cache_disk_inodes_total`.
 - A cache whose `root` another replica
   [owns](../../image_pipe/docs/cache.md#cache-root-owner-file) isn't used by
-  this replica. It has `"refused": true`, `max_bytes`, and the disk sizes.
+  this replica. It has `"refused": true`, `max_bytes`, and the disk sizes
+  and inodes.
   In `/metrics` it has only `image_pipe_cache_refused`,
   `image_pipe_cache_max_bytes`, and the disk metrics.
 - A cache that doesn't report its size within a second, such as while it
   restarts after a crash or is busy evicting entries, has
   `"available": false`. It has `max_bytes`, `hits`, `misses`,
-  `read_errors`, `write_errors`, and the disk sizes, but no `bytes`,
-  `entries`, or `counting`. In `/metrics`, `image_pipe_cache_available` is `0` and
-  `image_pipe_cache_bytes`, `image_pipe_cache_entries`, and
+  `read_errors`, `write_errors`, and the disk sizes and inodes, but no
+  `bytes`, `entries`, `max_entries`, or `counting`. In `/metrics`,
+  `image_pipe_cache_available` is `0` and `image_pipe_cache_bytes`,
+  `image_pipe_cache_entries`, `image_pipe_cache_max_entries`, and
   `image_pipe_cache_counting` are missing for that cache. Every other cache
   that isn't refused has `"available": true`, and
   `image_pipe_cache_available` is `1`.

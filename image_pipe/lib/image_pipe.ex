@@ -316,8 +316,9 @@ defmodule ImagePipe do
       ImagePipe.cache_stats(MyApp.ImagePipe)
       #=> %{
       #=>   output: %{bytes: 812_345_678, entries: 5120, max_bytes: 1_073_741_824,
-      #=>             counting?: false, hits: 9120, misses: 1310, read_errors: 0,
-      #=>             write_errors: 0, remembered_entries: 3100,
+      #=>             max_entries: 65_536, counting?: false, hits: 9120,
+      #=>             misses: 1310, read_errors: 0, write_errors: 0,
+      #=>             remembered_entries: 3100,
       #=>             max_remembered_entries: 21_474, remembered_bytes: 41_943_040,
       #=>             max_remembered_bytes: 67_108_864, available: true, refused: false},
       #=>   originals: %{entries: 4800, max_entries: 21_474}
@@ -341,6 +342,10 @@ defmodule ImagePipe do
     * `:max_bytes` - the cache's `max_size_bytes`, or the lower cap it set
       after a write found the disk full (see
       [Eviction and startup scan](cache.md#eviction-and-startup-scan)).
+    * `:max_entries` - the most entries the cache keeps: its
+      `max_size_bytes` divided by its `bytes_per_inode`, or the lower limit
+      it set after a write found the disk full. `nil` when `bytes_per_inode` is `0`. See
+      [Inodes](cache.md#inodes).
     * `:counting?` - `true` until the cache has counted the entries an
       earlier run left on disk. Until then, `:bytes` and `:entries` leave
       out the ones it hasn't reached.

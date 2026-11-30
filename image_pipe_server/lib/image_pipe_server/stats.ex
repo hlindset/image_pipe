@@ -4,8 +4,9 @@ defmodule ImagePipeServer.Stats do
 
   `GET /stats` answers with JSON and `GET /metrics` with Prometheus text.
   Both report, for each cache, `ImagePipe.cache_stats/1` and the free and
-  total space of the filesystem that holds its root, how many originals
-  the instance remembers, and `ImagePipe.delivery_stats/0`. Every request must send
+  total space and inodes of the filesystem that holds its root, how many
+  originals the instance remembers, and `ImagePipe.delivery_stats/0`. Every
+  request must send
   `Authorization: Bearer <token>` with the stats token, or gets a 401.
   `ImagePipeServer.Router` serves them on the image listener, ahead of the
   image auth token, and `ImagePipeServer.Health` on the `health_port`
@@ -96,6 +97,7 @@ defmodule ImagePipeServer.Stats do
     bytes: "Bytes the cache stores.",
     max_bytes: "The cache's size cap in bytes.",
     entries: "Entries the cache stores.",
+    max_entries: "The most entries the cache keeps.",
     remembered_entries: "Entries whose metadata the cache keeps in memory.",
     max_remembered_entries: "The most entries whose metadata the cache keeps in memory.",
     remembered_bytes: "Bytes of bodies the cache keeps in memory.",
@@ -105,7 +107,9 @@ defmodule ImagePipeServer.Stats do
     available: "0 when the cache didn't report its bytes and entries within a second.",
     disk_free_bytes: "Free bytes on the filesystem that holds the cache root.",
     disk_total_bytes: "Total bytes of the filesystem that holds the cache root.",
-    disk_age_seconds: "Seconds since the disk sizes were read."
+    disk_inodes_free: "Free inodes on the filesystem that holds the cache root.",
+    disk_inodes_total: "Total inodes of the filesystem that holds the cache root.",
+    disk_age_seconds: "Seconds since the disk sizes and inodes were read."
   ]
 
   @lookups [hit: :hits, miss: :misses]
