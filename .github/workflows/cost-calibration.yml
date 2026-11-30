@@ -111,10 +111,18 @@ jobs:
         run: mise exec -- mix compile
       # One libvips thread per render measures the CPU time a render takes,
       # which is what it costs a loaded server, whatever the runner's cores.
+      # libvips recurses through an image's whole lazy graph when it frees it,
+      # and Vix frees on a dirty CPU scheduler, whose default 320 KB stack the
+      # bench's deepest graphs overflow on arm64. The server's release sets
+      # the same 8 MB stacks (rel/vm.args.eex).
       - name: Calibrate
         env:
           VIPS_CONCURRENCY: "1"
+          ELIXIR_ERL_OPTIONS: "+sssdcpu 1024 +sssdio 1024"
         run: |
+          # Keep a core file if native code crashes, for the backtrace step.
+          sudo sysctl -w kernel.core_pattern="$RUNNER_TEMP/core.%e.%p"
+          ulimit -c unlimited
           {
             echo "## Render cost calibration (${{ matrix.platform.arch }})"
             echo
@@ -123,6 +131,38 @@ jobs:
             mise exec -- mix run bench/cost_calibration.exs \
               --csv "$RUNNER_TEMP/cost.csv" --json "$RUNNER_TEMP/cost.json"
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      # A crash in libvips or a codec leaves no Elixir stack trace, only a
+      # core file. The summary gets the crashing thread, the artifact every
+      # thread.
+      - name: Print the backtrace of a crash
+        if: ${{ failure() }}
+        run: |
+          shopt -s nullglob
+          cores=("$RUNNER_TEMP"/core.*)
+          if [ ${#cores[@]} -eq 0 ]; then
+            echo "No core file: the bench didn't crash."
+            exit 0
+          fi
+          sudo apt-get install -y --no-install-recommends gdb
+          beam="$(echo "$(mise where erlang)"/lib/erlang/erts-*/bin/beam.smp)"
+          for core in "${cores[@]}"; do
+            {
+              echo "### Crash backtrace ($(basename "$core"))"
+              echo
+              echo '```text'
+              gdb -batch -ex bt "$beam" "$core" 2>&1 | tail -n 60
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            gdb -batch -ex "thread apply all bt" "$beam" "$core" \
+              > "$RUNNER_TEMP/backtrace-$(basename "$core").txt" 2>&1
+          done
+      - name: Upload crash backtraces
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cost-calibration-backtrace-${{ matrix.platform.arch }}
+          path: ${{ runner.temp }}/backtrace-*.txt
+          if-no-files-found: ignore
       # Also after a failed acceptance check, whose measurements are the
       # ones worth refitting from.
       - name: Upload measurements
