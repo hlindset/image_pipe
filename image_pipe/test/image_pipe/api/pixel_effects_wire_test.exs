@@ -256,6 +256,16 @@ defmodule ImagePipe.API.PixelEffectsWireTest do
     end
   end
 
+  for alpha <- [64, 128] do
+    test "sharpen=1.5 leaves a uniform image at alpha #{alpha} unchanged" do
+      source = Image.new!(40, 40, color: [200, 100, 50, unquote(alpha)], bands: 4)
+      config = mount(png_origin(Image.write!(source, :memory, suffix: ".png")))
+
+      assert Image.get_pixel!(image("sharpen=1.5", config), 20, 20) ==
+               [200, 100, 50, unquote(alpha)]
+    end
+  end
+
   test "colour effects round to the nearest level" do
     source = Image.new!(40, 40, color: [200, 120, 37])
     config = mount(png_origin(Image.write!(source, :memory, suffix: ".png")))
