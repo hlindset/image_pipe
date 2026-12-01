@@ -59,6 +59,16 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Sharpening an image with transparency no longer shifts the alpha of its
+  translucent pixels, or their color in flat areas. A uniform image at
+  alpha 64 came back one level lower in alpha and up to three levels higher
+  in color.
+- Sharpening an image with transparency could end the VM with a
+  segmentation fault, seen on Linux on ARM: freeing the image overflowed a
+  dirty scheduler's default 320 KB stack. Sharpening such an image now
+  needs about half as much stack. See
+  [Scheduler stack size](docs/deployment.md#scheduler-stack-size) for the
+  stack size to run with.
 - A file system cache whose disk filled before the cache reached
   `max_size_bytes`, for example when the disk ran out of inodes, failed
   every write with `enospc` and evicted nothing. A write that finds the disk

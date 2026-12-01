@@ -336,6 +336,40 @@ The server turns the cache off when it starts.
 
 <!-- tabs-close -->
 
+## Scheduler stack size
+
+Give the VM's dirty schedulers, the threads that run native code such as
+libvips, 8 MB stacks. libvips renders and frees an image on them, and a
+long chain of operations can overflow their default 320 KB stack, which
+ends the VM with a segmentation fault. Each scheduler thread reserves 8 MB
+of address space and uses only as much memory as its stack grows to.
+
+<!-- tabs-open -->
+
+### Plug
+
+Set both flags in your release's `rel/vm.args.eex`, which
+`mix release.init` creates:
+
+```text
+# rel/vm.args.eex
++sssdcpu 1024
++sssdio 1024
+```
+
+The values are in kilowords, so `1024` is 8 MB on a 64-bit VM. Outside a
+release, pass the flags in `ELIXIR_ERL_OPTIONS`, for example:
+
+```bash
+ELIXIR_ERL_OPTIONS="+sssdcpu 1024 +sssdio 1024" mix phx.server
+```
+
+### image_pipe_server
+
+The server's release sets both flags.
+
+<!-- tabs-close -->
+
 ## Next steps
 
 - [Limiting concurrent processing](processing-controls.md): a processing pool
