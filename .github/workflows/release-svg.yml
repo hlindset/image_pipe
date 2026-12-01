@@ -131,7 +131,7 @@ jobs:
       # (linux_precompiled_os_version in src/plugins/core/erlang.rs).
       - name: Precompiled Erlang
         run: echo "MISE_ERLANG_PRECOMPILED_OS=${ImageOS/ubuntu/ubuntu-}.04" >> "$GITHUB_ENV"
-      - uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca # v5.1.1
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
           install_args: erlang elixir rust
       - name: Install Hex
