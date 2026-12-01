@@ -5,6 +5,70 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The response to a request with the new
+  [`transient`](docs/processing/request.md#transient) option isn't stored
+  in the processed-image cache. A copy the cache already has is still
+  served, and the option doesn't change the `ETag`. `ImagePipe.run/4`
+  follows it too.
+- The new `signature_bytes` option for `ImagePipe` sets the shortest
+  signature the instance accepts and the length of the signatures
+  `ImagePipe.url_config/1` produces, from 16 to 32 bytes (default 32).
+  Signatures of any length from the setting up to 32 bytes verify, so
+  lowering it keeps existing URLs working.
+- The new `bytes_per_inode` option for a file system cache sets the bytes
+  each inode stands for on the cache's disk (default 16,384), from which
+  the cache takes its limit on entries. `ImagePipe.cache_stats/1` reports
+  the limit as `:max_entries` (`nil` when `bytes_per_inode` is `0`). See
+  [Inodes](docs/cache.md#inodes).
+
+### Changed
+
+- **Breaking:** The stop metadata of the
+  [`[:cache, :sweep]`](docs/telemetry-events.md#cache-sweep) event counts
+  `:replaced`, entry files that a newer file for the same entry replaced,
+  instead of `:bodies`. Handlers that read `:bodies` must read `:replaced`.
+  `:unreadable` now counts each unreadable entry once. It used to count
+  metadata files and leave their bodies to `:bodies`.
+- A file system cache stores each entry as one file, the body followed by
+  its metadata, one directory below `root`, named for the first two
+  characters of its key hash. Earlier versions stored a `.meta` and a
+  `.body` file two levels down. An entry now takes one inode instead of
+  two, and the cache uses 256 directories instead of up to 65,536. Each
+  directory takes an inode and a disk block that `max_size_bytes` doesn't
+  count.
+  Entries stored by earlier versions miss after the upgrade, and the
+  cache's startup scan deletes them, so the cache starts empty. Earlier
+  versions don't find entries stored this way, so before downgrading, empty
+  the cache's `root`. Otherwise the earlier version never counts those
+  entries against `max_size_bytes` and never deletes them.
+- A file system cache counts each entry's body and metadata together,
+  rounded up to whole 4 KiB blocks, against `max_size_bytes`. An entry
+  whose metadata fits in 4 KiB counts up to 4 KiB less than before, since
+  its metadata no longer takes a block of its own.
+- A file system cache limits how many entries it keeps, so that its files
+  don't use up the disk's inodes. ext4 gives disks from 512 MiB to 4 TiB one
+  inode for each 16 KiB by default. The cache keeps at most one entry for
+  each 16 KiB of `max_size_bytes`, about 61,000 in a 1 GB cache, and evicts
+  the entries least worth keeping to store a new one past that. The limit
+  is reached only when the entries average less than 16 KiB of disk each.
+  On a file system that creates inodes as it needs them, such as XFS,
+  btrfs, ZFS, or APFS, set the new `bytes_per_inode` option to `0` for no
+  limit on entries, as before. See [Inodes](docs/cache.md#inodes).
+
+### Fixed
+
+- A file system cache whose disk filled before the cache reached
+  `max_size_bytes`, for example when the disk ran out of inodes, failed
+  every write with `enospc` and evicted nothing. A write that finds the disk
+  full now lowers the cap to a tenth below the stored bytes, and the entry
+  limit to a tenth below the stored entries, and the cache evicts to them.
+  The cache logs a warning and emits the new
+  [`[:cache, :cap, :lowered]`](docs/telemetry-events.md#cache-cap-lowered)
+  event each time it lowers the cap. See
+  [Eviction and startup scan](docs/cache.md#eviction-and-startup-scan).
+
 ## [0.7.0] - 2026-11-12
 
 ### Added

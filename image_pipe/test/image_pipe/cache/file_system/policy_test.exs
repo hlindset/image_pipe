@@ -7,17 +7,40 @@ defmodule ImagePipe.Cache.FileSystem.PolicyTest do
     %{
       key_hash: Keyword.get(opts, :key_hash, "h"),
       size_bytes: Keyword.fetch!(opts, :size_bytes),
+      meta_bytes: Keyword.get(opts, :meta_bytes, 1),
       body_sha256: Keyword.get(opts, :body_sha256, "s"),
       cost_us: Keyword.get(opts, :cost_us, 1000)
     }
   end
 
   describe "charged_bytes/1" do
-    test "rounds the body up to whole 4 KiB blocks and adds one for metadata" do
-      assert Policy.charged_bytes(0) == 4096
-      assert Policy.charged_bytes(1) == 8192
-      assert Policy.charged_bytes(4096) == 8192
-      assert Policy.charged_bytes(4097) == 12_288
+    test "rounds the file up to whole 4 KiB blocks" do
+      assert Policy.charged_bytes(1) == 4096
+      assert Policy.charged_bytes(4096) == 4096
+      assert Policy.charged_bytes(4097) == 8192
+    end
+  end
+
+  describe "charged/1" do
+    test "rounds the body and the metadata after it up together" do
+      assert Policy.charged(descriptor(size_bytes: 3000, meta_bytes: 1000)) == 4096
+      assert Policy.charged(descriptor(size_bytes: 3500, meta_bytes: 1000)) == 8192
+    end
+  end
+
+  describe "max_entries/2" do
+    test "is the inodes the cap's bytes stand for, at one file an entry" do
+      assert Policy.max_entries(1_048_576, 16_384) == 64
+      assert Policy.max_entries(1_000_000, 16_384) == 61
+      assert Policy.max_entries(1_048_576, 4096) == 256
+    end
+
+    test "is at least one entry" do
+      assert Policy.max_entries(8192, 16_384) == 1
+    end
+
+    test "is unlimited when bytes_per_inode is 0" do
+      assert Policy.max_entries(1_048_576, 0) == :infinity
     end
   end
 
@@ -40,7 +63,7 @@ defmodule ImagePipe.Cache.FileSystem.PolicyTest do
       assert_in_delta Policy.score(d, 5), 5.0, 0.0001
     end
 
-    test "handles size_bytes=0 safely (uses max(size, 1))" do
+    test "scores an empty body by its metadata's block" do
       d = descriptor(size_bytes: 0, cost_us: 1000)
       assert is_float(Policy.score(d, 1))
     end
@@ -48,14 +71,14 @@ defmodule ImagePipe.Cache.FileSystem.PolicyTest do
 
   describe "victim_score/2" do
     test "ranks unseen entries by cost per byte" do
-      cheap = %{key_hash: "a", size_bytes: 1_000, body_sha256: "x", cost_us: 1_000}
-      dear = %{key_hash: "b", size_bytes: 1_000, body_sha256: "y", cost_us: 50_000}
+      cheap = descriptor(key_hash: "a", size_bytes: 1_000, cost_us: 1_000)
+      dear = descriptor(key_hash: "b", size_bytes: 1_000, cost_us: 50_000)
 
       assert Policy.victim_score(cheap, 0) < Policy.victim_score(dear, 0)
     end
 
     test "ranks a seen entry above the same entry unseen" do
-      entry = %{key_hash: "a", size_bytes: 1_000, body_sha256: "x", cost_us: 1_000}
+      entry = descriptor(key_hash: "a", size_bytes: 1_000, cost_us: 1_000)
       assert Policy.victim_score(entry, 0) < Policy.victim_score(entry, 3)
     end
   end
@@ -72,7 +95,7 @@ defmodule ImagePipe.Cache.FileSystem.PolicyTest do
 
       # sum(freq * cost) = 1*1000 + 1*2000 = 3000
       # sum(charged) = 8192 + 16384 = 24576
-      charged = Policy.charged_bytes(4096) + Policy.charged_bytes(3 * 4096)
+      charged = Policy.charged(v1) + Policy.charged(v2)
       assert_in_delta Policy.weighted_avg_score([v1, v2], freq_fn), 3000 / charged, 0.0001
     end
   end

@@ -79,7 +79,7 @@ searched for a quality.
 | Header | Example | Meaning |
 |---|---|---|
 | `X-ImagePipe-Cache` | `hit` | `hit` when the response came from the output cache, otherwise `miss` |
-| `X-ImagePipe-Cache-Key` | `a1b2c3…` | The response's cache key, 64 hexadecimal characters. Absent on a generated image that won't be stored, such as when no cache is configured |
+| `X-ImagePipe-Cache-Key` | `a1b2c3…` | The response's cache key, 64 hexadecimal characters. Absent on a generated image that won't be stored, such as when no cache is configured or the request has `transient` |
 | `X-ImagePipe-Pipeline` | `resize,crop,sharpen` | The operations applied, in order |
 
 ### Ignored options

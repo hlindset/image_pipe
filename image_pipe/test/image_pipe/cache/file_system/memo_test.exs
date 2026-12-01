@@ -8,6 +8,7 @@ defmodule ImagePipe.Cache.FileSystem.MemoTest do
   alias ImagePipe.Cache.FileSystem.Root
   alias ImagePipe.Cache.FileSystem.Store
   alias ImagePipe.Cache.Key
+  alias ImagePipe.Test.CacheEntries
 
   setup context do
     root = Path.join(System.tmp_dir!(), "image_pipe_memo_#{System.unique_integer([:positive])}")
@@ -30,10 +31,12 @@ defmodule ImagePipe.Cache.FileSystem.MemoTest do
     assert {:hit, %{headers: [{"vary", "Accept"}]}} = get(key, opts)
 
     # Behind the cache's back, so only a read from disk would see it.
-    {:ok, paths} = FileSystem.paths(key, opts)
-    {:ok, metadata} = Store.metadata(key, opts)
-    rewritten = %{metadata | headers: [{"x-rewritten", "1"}]}
-    File.write!(paths.meta_path, :erlang.term_to_binary(rewritten))
+    # The new headers encode to the same length, so the file keeps its name.
+    path = CacheEntries.file!(opts, key.hash)
+    {body, metadata} = CacheEntries.read!(path)
+    rewritten = %{metadata | headers: [{"vary", "Rewrit"}]}
+    File.write!(path, [body, :erlang.term_to_binary(rewritten, [:deterministic])])
+    assert {:ok, %{headers: [{"vary", "Rewrit"}]}} = Store.read_metadata(path)
 
     assert {:hit, %{headers: [{"vary", "Accept"}]}} = get(key, opts)
   end
@@ -65,7 +68,7 @@ defmodule ImagePipe.Cache.FileSystem.MemoTest do
     assert {:hit, _entry} = get(key, opts)
     {:ok, metadata} = Store.metadata(key, opts)
 
-    GenServer.cast(admission, {:swept, [{key.hash, metadata.body_filename}]})
+    GenServer.cast(admission, {:swept, [{key.hash, metadata.filename}]})
     _ = :sys.get_state(admission)
     assert Memo.get(root, key.hash) == nil
   end
@@ -103,9 +106,7 @@ defmodule ImagePipe.Cache.FileSystem.MemoTest do
     assert :ok = put_entry(key, "body", [], opts)
     assert {:hit, _entry} = get(key, opts)
 
-    {:ok, paths} = FileSystem.paths(key, opts)
-    {:ok, metadata} = Store.metadata(key, opts)
-    File.rm!(Path.join(paths.dir, metadata.body_filename))
+    File.rm!(CacheEntries.file!(opts, key.hash))
 
     assert get(key, opts) == :miss
     assert Memo.get(root, key.hash) == nil
@@ -116,9 +117,7 @@ defmodule ImagePipe.Cache.FileSystem.MemoTest do
     assert :ok = put_entry(key, "body", [], opts)
     assert {:hit, _entry} = get(key, opts)
 
-    {:ok, paths} = FileSystem.paths(key, opts)
-    {:ok, metadata} = Store.metadata(key, opts)
-    File.write!(Path.join(paths.dir, metadata.body_filename), "bo")
+    File.write!(CacheEntries.file!(opts, key.hash), "bo")
 
     assert get(key, opts) == {:error, {:invalid_metadata, :body_byte_size_mismatch}}
   end
@@ -162,9 +161,7 @@ defmodule ImagePipe.Cache.FileSystem.MemoTest do
       _ = :sys.get_state(admission)
 
       # Behind the cache's back, so only a read from disk would miss.
-      {:ok, paths} = FileSystem.paths(key, opts)
-      {:ok, metadata} = Store.metadata(key, opts)
-      File.rm!(Path.join(paths.dir, metadata.body_filename))
+      File.rm!(CacheEntries.file!(opts, key.hash))
 
       assert {:hit, %{body: "body"}} = get(key, opts)
     end
@@ -178,7 +175,7 @@ defmodule ImagePipe.Cache.FileSystem.MemoTest do
       assert {Memo.body(root, key.hash), Memo.body_bytes(root)} == {"body", 4}
 
       {:ok, metadata} = Store.metadata(key, opts)
-      GenServer.cast(admission, {:swept, [{key.hash, metadata.body_filename}]})
+      GenServer.cast(admission, {:swept, [{key.hash, metadata.filename}]})
       _ = :sys.get_state(admission)
       assert {Memo.body(root, key.hash), Memo.body_bytes(root)} == {nil, 0}
     end

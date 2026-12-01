@@ -654,10 +654,14 @@ The default Logger logs a check that deleted nothing at `:debug`.
 - Stop metadata:
   - `:result` (atom): `:ok`.
   - `:bytes` (integer): total size of the deleted files.
-  - For the cache, `:temps` and `:bodies` (integer): how many temporary
-    writes and bodies no metadata named were deleted.
-  - For the cache, `:unreadable` (integer): how many metadata files the cache
-    can't read were deleted. Their bodies are counted in `:bodies`.
+  - For the cache, `:temps` (integer): how many temporary writes were
+    deleted.
+  - For the cache, `:replaced` (integer): how many entry files were deleted
+    because a newer file for the same entry replaced them.
+  - For the cache, `:unreadable` (integer): how many entries whose metadata
+    the cache can't read were deleted.
+  - For the cache, `:legacy` (integer): how many files of entries stored in
+    the layout of ImagePipe 0.7.0 and earlier were deleted.
   - For `:staging`, `:staged` (integer): how many staged originals were
     deleted.
 
@@ -688,8 +692,24 @@ limit.
 - Measurements: `:count` (integer), entries evicted, and `:bytes`
   (integer), their total size.
 - Metadata: `:pool` (atom), and `:trigger` (atom): `:admission` for the
-  entries a write evicts to make room, or `:startup` for each batch the
-  startup scan evicts to get under a lowered cap.
+  entries a write evicts to make room, `:startup` for each batch the
+  startup scan evicts to get under a lowered cap, or `:out_of_space` for
+  each batch evicted after a write found the disk full.
+
+### `[:cache, :cap, :lowered]`
+
+One-shot. Emitted when a write finds the disk full and the cache lowers its
+size cap, and its entry limit if it has one (see
+[Eviction and startup scan](cache.md#eviction-and-startup-scan)).
+The cache also logs a warning, so the default Logger doesn't log this event,
+even with `stages: true`.
+
+- Measurements:
+  - `:max_bytes` (integer): the lowered cap.
+  - `:previous_max_bytes` (integer): the cap before it.
+  - `:stored_bytes` (integer): the bytes the stored entries counted against
+    `max_size_bytes` when the write failed.
+- Metadata: `:pool` (atom).
 
 ## Transform events
 

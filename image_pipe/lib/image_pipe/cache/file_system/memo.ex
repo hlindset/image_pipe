@@ -1,7 +1,7 @@
 defmodule ImagePipe.Cache.FileSystem.Memo do
   # Keeps the metadata of a cache's recently hit entries in memory, so a hit
   # reads only the body from disk. A cache root's Admission owns its table
-  # and, after each change to an entry's files, forgets the entry here.
+  # and, after each change to an entry's file, forgets the entry here.
   #
   # A request remembers metadata it read from disk only if its entry didn't
   # change while it read: it takes the entry's epoch before the read and
@@ -19,7 +19,9 @@ defmodule ImagePipe.Cache.FileSystem.Memo do
   #
   # The tables and their counters, the limits, the epochs, and the body
   # bytes, are found through a persistent term per root, created once, like
-  # the root's lookup counters.
+  # the root's lookup counters. The counters also say whether Admission's
+  # startup scan has counted the entries on disk, so a cold hit that finds no
+  # row in Admission's table knows the entry isn't stored.
   @moduledoc false
 
   alias ImagePipe.Cache.RecentTable
@@ -28,6 +30,7 @@ defmodule ImagePipe.Cache.FileSystem.Memo do
   @slots 1024
   @body_bytes @slots + 2
   @max_body_bytes @slots + 3
+  @counted @slots + 4
   @max_body 65_536
 
   # Unless `max_remembered_entries` sets it, one row for each 50 KB the cache
@@ -49,6 +52,7 @@ defmodule ImagePipe.Cache.FileSystem.Memo do
     :atomics.put(counters, @limit, limit)
     :atomics.put(counters, @body_bytes, 0)
     :atomics.put(counters, @max_body_bytes, max_body_bytes)
+    :atomics.put(counters, @counted, 0)
     for slot <- 0..(@slots - 1), do: :atomics.add(counters, index(slot), 1)
 
     for name <- [table, bodies(table)] do
@@ -184,6 +188,19 @@ defmodule ImagePipe.Cache.FileSystem.Memo do
     end)
   end
 
+  # Admission's startup scan has counted the entries on disk. Admission
+  # calls it, and a restart's start/3 clears it.
+  @spec counted(Path.t()) :: :ok
+  def counted(root), do: root |> refs() |> elem(1) |> :atomics.put(@counted, 1)
+
+  @spec counted?(Path.t()) :: boolean()
+  def counted?(root) do
+    case refs(root) do
+      nil -> false
+      {_table, counters} -> :atomics.get(counters, @counted) == 1
+    end
+  end
+
   @doc false
   def limit(root), do: root |> refs() |> elem(1) |> :atomics.get(@limit)
 
@@ -209,7 +226,7 @@ defmodule ImagePipe.Cache.FileSystem.Memo do
     case refs(root) do
       nil ->
         hash = :crypto.hash(:sha256, root) |> Base.encode16(case: :lower) |> binary_part(0, 16)
-        refs = {Module.concat(__MODULE__, hash), :atomics.new(@slots + 3, signed: true)}
+        refs = {Module.concat(__MODULE__, hash), :atomics.new(@slots + 4, signed: true)}
         :persistent_term.put({__MODULE__, root}, refs)
         refs
 

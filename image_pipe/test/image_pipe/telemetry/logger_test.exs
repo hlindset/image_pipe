@@ -318,7 +318,7 @@ defmodule ImagePipe.Telemetry.LoggerTest do
     log =
       capture_log(fn ->
         Telemetry.span([telemetry_prefix: prefix], [:cache, :sweep], %{pool: :input}, fn ->
-          {:ok, %{result: :ok, pins: 1, temps: 0, bodies: 0, bytes: 5}}
+          {:ok, %{result: :ok, pins: 1, temps: 0, replaced: 0, bytes: 5}}
         end)
       end)
 

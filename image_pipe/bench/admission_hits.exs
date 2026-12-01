@@ -86,8 +86,8 @@ defmodule AdmissionHitsBench do
     {:ok, sink} = FileSystem.write_chunk(sink, "body-#{n}", opts)
     :ok = FileSystem.commit_sink(sink, opts)
     {:ok, paths} = FileSystem.paths_from_hash(hash, opts)
-    {:ok, descriptor, _mtime} = FileSystem.read_descriptor(paths.meta_path)
-    descriptor
+    [filename] = Store.entry_filenames(paths.dir, hash)
+    Store.descriptor(filename)
   end
 end
 

@@ -170,6 +170,6 @@ defmodule ImagePipe.API.CacheHitBodyWireTest do
     response
   end
 
-  defp bodies(cache_root), do: Path.wildcard(Path.join(cache_root, "**/*.body"))
+  defp bodies(cache_root), do: Path.wildcard(Path.join(cache_root, "**/*.entry"))
   defp delete_bodies(cache_root), do: Enum.each(bodies(cache_root), &File.rm!/1)
 end

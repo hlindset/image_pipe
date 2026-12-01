@@ -8,6 +8,7 @@ defmodule ImagePipe.Cache.LookupEntryTest do
   alias ImagePipe.Cache.FileSystem
   alias ImagePipe.Cache.FileSystem.Sketch
   alias ImagePipe.Cache.Key
+  alias ImagePipe.Test.CacheEntries
   alias ImagePipe.Test.Caches
 
   setup do
@@ -33,10 +34,7 @@ defmodule ImagePipe.Cache.LookupEntryTest do
   end
 
   defp rewrite_metadata(opts, fun) do
-    {:ok, %{meta_path: meta_path}} = FileSystem.paths(key(), Keyword.fetch!(opts, :cache))
-
-    metadata = meta_path |> File.read!() |> :erlang.binary_to_term()
-    File.write!(meta_path, :erlang.term_to_binary(fun.(metadata)))
+    CacheEntries.update_metadata!(Keyword.fetch!(opts, :cache), key().hash, fun)
   end
 
   test "returns :disabled when no cache is configured" do
@@ -99,8 +97,11 @@ defmodule ImagePipe.Cache.LookupEntryTest do
 
   test "read errors fail open and are logged", %{opts: opts} do
     store(opts, "body")
-    {:ok, %{meta_path: meta_path}} = FileSystem.paths(key(), Keyword.fetch!(opts, :cache))
-    File.write!(meta_path, "not metadata")
+
+    opts
+    |> Keyword.fetch!(:cache)
+    |> CacheEntries.file!(key().hash)
+    |> CacheEntries.corrupt_metadata!()
 
     log =
       capture_log(fn ->

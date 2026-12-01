@@ -5,6 +5,15 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The `transient` request option (`transient: true` in the builder) tells the
+  server not to store the processed image in its cache.
+- `signature_bytes` sets how many bytes of the HMAC a signature carries,
+  from 16 to 32 (default 32). At 16, a signature is 22 characters instead
+  of 43. Verification accepts any length from `signature_bytes` up to 32
+  bytes, so URLs signed before lowering it keep working.
+
 ## [0.7.0] - 2026-11-12
 
 ### Fixed

@@ -39,7 +39,10 @@ defmodule ImagePipeServer.Config.Reference do
         "Without `keys`, the server doesn't start unless `allow_unsigned = true`. That " <>
         "setting lets the server answer URLs without a signature, and the server logs a " <>
         "warning at startup. Set it only for a server that nothing outside a private " <>
-        "network can reach. `client_presets` names presets from `[processing] presets` " <>
+        "network can reach. `signature_bytes` is the shortest signature the server " <>
+        "accepts, in bytes. See " <>
+        "[shortening signatures](../../image_pipe/docs/signing-urls.md#shorten-signatures). " <>
+        "`client_presets` names presets from `[processing] presets` " <>
         "that a client may add to a signed URL without a new signature. Listing a " <>
         "pipeline preset, one with several groups, stops the server at startup. See " <>
         "[letting clients choose a preset](../../image_pipe/docs/signing-urls.md#let-clients-choose-a-preset).",
@@ -64,7 +67,16 @@ defmodule ImagePipeServer.Config.Reference do
         "smaller, at least 1,000 and at most 50,000. " <>
         "`output.max_remembered_bytes` is how many bytes of recently served bodies of " <>
         "64 KB or less the cache keeps in memory. Set it to `0` when `output.root` is on a " <>
-        "`tmpfs`, where those bodies would be held in memory twice.",
+        "`tmpfs`, where those bodies would be held in memory twice. " <>
+        "`output.bytes_per_inode` caps the number of entries at `output.max_size_bytes` " <>
+        "divided by `output.bytes_per_inode`, since each entry takes one file. If " <>
+        "`output.max_size_bytes` is no larger than the disk and `output.bytes_per_inode` " <>
+        "is the disk's size divided by its inodes, the entry limit keeps the cache's " <>
+        "files within the disk's inodes. The " <>
+        "default, `16384`, suits " <>
+        "ext4 from 512 MiB to 4 TiB formatted with its defaults. Set it to `0` when " <>
+        "`output.root` is on XFS, btrfs, or ZFS. See " <>
+        "[inodes](../../image_pipe/docs/cache.md#inodes).",
     processing:
       "Defaults and limits for every image the server processes. The limits on " <>
         "originals, intermediate images, and results are described in " <>

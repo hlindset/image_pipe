@@ -57,7 +57,8 @@ The processed-image cache stores successful responses only. A failed
 request, and a crop that fell back to a default because
 [content detection](content-aware-gravity.md) failed, are never stored. A
 response larger than the cache's `max_body_bytes` is delivered but not
-stored.
+stored. The response to a request with
+[`transient`](processing/request.md#transient) isn't stored either.
 
 A watermarked response is stored or reused only when the original and every
 watermark source permit storage and have internal caching enabled.
@@ -101,8 +102,8 @@ Each stored response is selected by:
     the source reads the file again about a second after it changes, and its
     new credentials select new entries too.
 
-The URL's expiry, signature, filename, `attachment` option, and `debug`
-option don't select a different entry.
+The URL's expiry, signature, filename, and `attachment`, `transient`, and
+`debug` options don't select a different entry.
 
 A source's name isn't part of the key, so renaming a source keeps its entries.
 For a custom source, every option apart from the cache settings `stable`,
@@ -203,22 +204,24 @@ background checks (see
 ## Files on disk
 
 `ImagePipe.Cache.FileSystem` names files by hash. Paths never contain request
-paths, source identifiers, header values, or cookie values. Each entry is a
-body file and a metadata file holding the body's size and SHA-256 hash.
-Each body is flushed to disk before it appears in the cache, so a crash or
-power loss can't leave a cached body with missing data.
+paths, source identifiers, header values, or cookie values. Each entry is one
+file: the body, followed by metadata that holds the body's size and SHA-256
+hash. Each file is flushed to disk before it appears in the cache, so a crash
+or power loss can't leave a cached body with missing data.
 
-When the cache reads an entry from disk, it checks that the body's size
-matches its metadata. An entry that fails the check, has invalid metadata, or
-can't be read is logged and treated as a miss. A recently served entry,
-whose metadata the cache [remembers](#cache-process-and-restarts), is served
-without checking its body file. So never change cache files in place: a
-changed body is served as it is, and one cut shorter ends the response early.
+When the cache reads an entry from disk, it checks that the file's length
+matches the body and metadata sizes recorded in the file's name. An entry that fails the
+check, has invalid metadata, or can't be read is logged and treated as a
+miss. A recently served entry, whose metadata the cache
+[remembers](#cache-process-and-restarts), is served without checking its
+file. So never change cache files in place: a changed body is served as it
+is, and one cut shorter ends the response early.
 
-When a GET finds the body gone, for example after [eviction](#size-limit),
-the image is generated again. A HEAD answers from the remembered metadata. A
-body removed while a response reads it from an open file is still sent in
-full, as a chunked response without `content-length`.
+When a GET finds the entry's file gone, for example after
+[eviction](#size-limit), the image is generated again. A HEAD answers from
+the remembered metadata. A body removed while a response reads it from an
+open file is still sent in full, as a chunked response without
+`content-length`.
 
 A path that leads outside `root` through a symlink fails as a cache error.
 Each node checks each entry's directory under `root` the first time it uses
@@ -270,11 +273,11 @@ store then counts as a [write error](#usage-and-hit-rate).
 ### Leftover files
 
 A node that stops abruptly, for example after a crash or `kill -9`, can leave
-temporary entry files behind, and bodies that no metadata file names. A
-running node can leave them too, for example when a request is killed while
-its image is being written.
-After a version change that changes the format of metadata files, the ones
-the cache can't parse count as left behind too, and so do their bodies.
+temporary entry files behind, and an entry's old file beside the one that
+replaced it. A running node can leave temporary files too, for example when
+a request is killed while its image is being written.
+After a version change that changes the metadata format, entries whose
+metadata the cache can't parse count as left behind too.
 ImagePipe deletes leftover files in the background once they are more than
 an hour old:
 
@@ -284,8 +287,12 @@ an hour old:
   originals and spool files, when the `:image_pipe` application starts and
   every 24 hours after.
 
+Entries that ImagePipe 0.7.0 and earlier stored two directory levels down,
+as a `.meta` and a `.body` file such as `ab/cd/<hash>.meta`, are deleted
+whatever their age by the startup scan after an upgrade.
+
 The cache records the metadata format it last checked in a
-`.metadata-version` file in `root`. It reads every metadata file only when
+`.metadata-version` file in `root`. It reads every entry's metadata only when
 that file is missing or names another format, as after an upgrade or a
 downgrade. The startup scan then takes longer.
 
@@ -299,9 +306,42 @@ entries that are requested often and took the most work to make for their
 size, so an AVIF made with automatic quality outlasts a JPEG thumbnail
 requested as often.
 
-`max_size_bytes` counts each entry as the disk it takes: its body rounded up
-to whole 4 KiB blocks, plus one more block. A 30-byte BlurHash counts
-8 KiB, so a 1 GB cache holds at most about 120,000 of them.
+`max_size_bytes` counts each entry as the disk it takes: its body and
+metadata together, rounded up to whole 4 KiB blocks. A 30-byte BlurHash
+counts 4 KiB. The cache also limits how many entries it keeps, as
+[inodes](#inodes) explains.
+
+### Inodes
+
+Every file takes an inode, and each entry is one file. On ext4, the number
+of inodes is fixed when the disk is formatted. `mkfs.ext4` gives a disk
+from 512 MiB to 4 TiB one inode for each 16 KiB unless told otherwise. A
+disk of small entries runs out of inodes while space is still free: a disk
+of 30-byte BlurHashes runs out when it's a quarter full. Every write then
+fails.
+
+So the cache keeps at most `max_size_bytes / bytes_per_inode` entries.
+`bytes_per_inode` defaults to 16 KiB, so a 1 GB cache keeps at most about
+61,000 entries, one for each inode a 1 GB ext4 disk has. That holds while
+`max_size_bytes` is no larger than the disk and `bytes_per_inode` equals
+the disk's size divided by its inodes. The cache's 256 directories take inodes too, and a write that still
+finds the disk full lowers the limit (see
+[Eviction and startup scan](#eviction-and-startup-scan)). The limit is reached only when the entries
+average less than 16 KiB of disk each. To store a new entry past it, the
+cache evicts the entry least worth keeping, as it does for
+[bytes](#eviction-and-startup-scan). To see how close the cache is to the
+limit, compare `:entries` with `:max_entries` in the
+[usage](#usage-and-hit-rate).
+
+Set `bytes_per_inode` for the disk under `root`:
+
+- On ext4 from 512 MiB to 4 TiB formatted with the defaults, leave it.
+- On other ext4 disks, set it to the disk's size in bytes, from `df -B1`,
+  divided by its inodes, from `df -i`. `mkfs.ext4` gives smaller and larger
+  disks other ratios, and `mkfs.ext4 -i` sets any ratio.
+- On a file system that creates inodes as it needs them, such as XFS,
+  btrfs, ZFS, or APFS, set it to `0`. The cache then keeps as many entries
+  as fit in `max_size_bytes`.
 
 ### Cache process and restarts
 
@@ -316,7 +356,7 @@ that took the least work for their size first, until they are requested
 again.
 
 The process also keeps the metadata of recently served entries in memory, so
-a repeated hit reads only the body file from disk. The process holds one
+a repeated hit reads only the body from the entry's file. The process holds one
 entry's metadata for each 50 KB of `max_size_bytes`, from 1,000 to 50,000
 entries, at about 1.4 KB each: about 28 MB for a 1 GB cache, and at most
 about 70 MB. In a container with a memory limit, the process holds at most
@@ -348,14 +388,16 @@ expensive.
 
 ### Eviction and startup scan
 
-`max_size_bytes` caps the total size of stored bodies in the `root`:
+`max_size_bytes` caps the total size of stored entries in the `root`, and
+`bytes_per_inode` their number (see [inodes](#inodes)):
 
 - To make room for a write, the cache picks 16 entries at random, chooses
-  the one least worth keeping, and repeats until the write fits. If the new
+  the one least worth keeping, and repeats until the write fits. A write
+  that replaces its key's entry takes no room in the entry limit. If the new
   entry is worth more than the chosen entries on average, the cache evicts
   them and stores it. Otherwise it rejects the write and evicts nothing. A
   rejected entry requested at least six times is stored anyway one time in
-  128. The stored bodies never exceed the cap, except briefly while the
+  128. The stored entries never exceed either limit, except briefly while the
   startup scan runs: until the scan has counted the entries on disk, writes
   are measured against only the entries counted so far.
 - A rejected write's body is deleted without being synced to disk. A kept
@@ -368,9 +410,25 @@ expensive.
 - On startup the process lists the entries on disk in the background,
   reading only file names except after a
   [metadata format change](#leftover-files), and deletes leftover files as
-  it goes. If the cache is over the cap, for example after you lower
+  it goes. If the cache is over either limit, for example after you lower
   `max_size_bytes`, it then evicts in batches until it's under, so requests
   can use the cache between batches.
+- A write that fails because the disk is full lowers the cap to a tenth
+  below the bytes stored, and the entry limit, if there is one, to a tenth
+  below the entries stored. The cache evicts to them in the same batches.
+  The disk can fill before the cache reaches its limits:
+  - `bytes_per_inode` is lower than the disk's size divided by its inodes
+    (see [inodes](#inodes)).
+  - `max_size_bytes` is larger than the disk.
+  - Files the cache doesn't count fill the disk.
+
+  Each such write lowers the limits again, at most once every 30 seconds,
+  until writes fit. Writes that fail before the startup
+  scan has counted the entries, or while an eviction runs, don't lower them.
+- The cache logs a warning each time it lowers the limits. The lowered
+  limits hold until the [cache process](#cache-process-and-restarts) restarts.
+  While the process is available, `:max_bytes` and `:max_entries` in the
+  [usage](#usage-and-hit-rate) report the lowered limits.
 
 A write that waits more than 5 seconds for the cache process is reported as
 a [cache write](telemetry-events.md#cache-write) error with
@@ -382,16 +440,16 @@ a [cache write](telemetry-events.md#cache-write) error with
 
 ### Eviction limitations
 
-- A crash between writing a body and writing its metadata can leave a body
-  file the cache doesn't track. Its size isn't counted against
+- A crash between storing an entry's replacement and deleting its old file
+  leaves the old file behind. Its size isn't counted against
   `max_size_bytes`. The first cleanup of [leftover files](#leftover-files)
   after it is an hour old deletes it, which can be up to a day later.
-- Two writes to the same key at once both store their body. The last one
-  wins, and the other body is deleted.
-- A metadata file damaged after the cache last checked every metadata
-  file, for example by a disk fault, makes its entry a miss, but the
-  cleanup of [leftover files](#leftover-files) doesn't delete it. Its body
-  counts against `max_size_bytes` until eviction deletes the entry.
+- Two writes to the same key at once both store a file. The last one
+  wins, and the other file is deleted.
+- Metadata damaged after the cache last checked every entry's metadata, for
+  example by a disk fault, makes its entry a miss, but the cleanup of
+  [leftover files](#leftover-files) doesn't delete it. The entry counts
+  against `max_size_bytes` until eviction deletes it.
 - Entries an earlier ImagePipe version stored in another format aren't
   counted against `max_size_bytes`. A cleanup of
   [leftover files](#leftover-files) deletes them, which can be up to a day
@@ -403,9 +461,12 @@ The admission and eviction telemetry events are listed in
 ## Usage and hit rate
 
 `ImagePipe.cache_stats/1` returns an `:output` entry for `cache`, with the
-cache's `:bytes`, `:entries`, and `:max_bytes`, and its `:hits`, `:misses`,
-`:read_errors`, and `:write_errors` since the VM started:
+cache's `:bytes`, `:entries`, `:max_bytes`, and `:max_entries`, and its
+`:hits`, `:misses`, `:read_errors`, and `:write_errors` since the VM
+started:
 
+- `:max_entries` is the cache's limit on entries (see [inodes](#inodes)),
+  or `nil` when `bytes_per_inode` is `0`.
 - Each request counts once: a hit when the processed image is served from
   the cache, a miss when it's made.
 - A read error is a stored entry the cache couldn't read. The request
@@ -423,5 +484,6 @@ another node [owns](#cache-root-owner-file) isn't used by this node, so its
 entry has only `refused: true` and `:max_bytes`. A cache whose process is
 restarting, or busy for more than a second, can't report its size. Its
 entry has `available: false`, `refused: false`, `:max_bytes`, and the
-lookup counts, but no `:bytes`, `:entries`, or `:counting?`. Every other
-entry has `available: true` and `refused: false`.
+lookup counts, but no `:bytes`, `:entries`, `:max_entries`, or
+`:counting?`. Every other entry has `available: true` and
+`refused: false`.

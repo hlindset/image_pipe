@@ -500,6 +500,16 @@ defmodule ImagePipe.API.ParserTest do
       assert parse(["attachment=false"]) == parse([])
     end
 
+    test "transient marks a response the server doesn't keep" do
+      assert {:ok, %Spec{transient?: true}} = parse(["transient"])
+      assert {:ok, %Spec{transient?: false}} = parse([])
+      assert parse(["transient=false"]) == parse([])
+      assert parse(["w=100", "transient"]) == parse(["transient", "w=100"])
+
+      assert {:error, {:invalid_request, [%{reason: :invalid_flag}]}} =
+               parse(["transient=yes"])
+    end
+
     test "priority lowers the request's processing priority" do
       assert {:ok, %Spec{priority: :low}} = parse(["priority=low"])
       assert {:ok, %Spec{priority: :normal}} = parse([])

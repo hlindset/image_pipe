@@ -10,7 +10,7 @@ defmodule ImagePipeServer.StatsTest do
 
   @moduletag :tmp_dir
 
-  setup %{tmp_dir: root} do
+  setup %{tmp_dir: root} = context do
     Image.new!(4, 4, color: :red) |> Image.write!(Path.join(root, "pic.png"))
     instance = Module.concat(__MODULE__, "I#{System.unique_integer([:positive])}")
     cache_root = Path.join(root, "output")
@@ -26,7 +26,7 @@ defmodule ImagePipeServer.StatsTest do
            options: [root: root, root_id: "static"]
          ]
        ],
-       cache: [root: cache_root, max_size_bytes: 10_000_000]}
+       cache: [root: cache_root, max_size_bytes: 10_000_000] ++ Map.get(context, :cache, [])}
     )
 
     disk = start_disk(instance, [cache_root, Path.join(root, "cache root")])
@@ -91,10 +91,58 @@ defmodule ImagePipeServer.StatsTest do
     disk = start_disk(stats.instance, [stats.roots.output], command: "false", id: :failing)
     opts = Keyword.put(opts, :stats, %{stats | disk: disk})
 
-    assert %{"output" => %{"disk_free_bytes" => nil, "disk_age_seconds" => nil}} =
-             JSON.decode!(call(:get, "/stats", opts, "stats-token").resp_body)
+    assert %{
+             "output" => %{
+               "disk_free_bytes" => nil,
+               "disk_inodes_free" => nil,
+               "disk_inodes_total" => nil,
+               "disk_age_seconds" => nil
+             }
+           } = JSON.decode!(call(:get, "/stats", opts, "stats-token").resp_body)
 
     refute call(:get, "/metrics", opts, "stats-token").resp_body =~ ~r/^image_pipe_cache_disk/m
+  end
+
+  test "/stats and /metrics report the inodes of the cache root's filesystem", %{
+    opts: opts,
+    stats: stats,
+    tmp_dir: root
+  } do
+    df = Path.join(root, "df")
+
+    File.write!(df, """
+    #!/bin/sh
+    if [ "$1" = -Pi ]; then
+      echo "Filesystem Inodes IUsed IFree IUse% Mounted on"
+      echo "/dev/sda1 500 120 380 24% /cache"
+    else
+      echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+      echo "/dev/sda1 1000 400 600 40% /cache"
+    fi
+    """)
+
+    File.chmod!(df, 0o755)
+    disk = start_disk(stats.instance, [stats.roots.output], command: df, id: :inodes)
+    opts = Keyword.put(opts, :stats, %{stats | disk: disk})
+
+    assert %{"output" => %{"disk_inodes_free" => 380, "disk_inodes_total" => 500}} =
+             JSON.decode!(call(:get, "/stats", opts, "stats-token").resp_body)
+
+    metrics = call(:get, "/metrics", opts, "stats-token").resp_body
+    assert metrics =~ ~s(# TYPE image_pipe_cache_disk_inodes_free gauge\n)
+    assert metrics =~ ~s(image_pipe_cache_disk_inodes_free{cache="output"} 380\n)
+    assert metrics =~ ~s(image_pipe_cache_disk_inodes_total{cache="output"} 500\n)
+  end
+
+  @tag cache: [bytes_per_inode: 0]
+  test "a cache without an entry limit has a null max_entries and no metric for it", %{
+    opts: opts
+  } do
+    assert %{"output" => %{"max_entries" => nil}} =
+             JSON.decode!(call(:get, "/stats", opts, "stats-token").resp_body)
+
+    refute call(:get, "/metrics", opts, "stats-token").resp_body =~
+             ~s(image_pipe_cache_max_entries{)
   end
 
   test "/stats answers 503 while the ImagePipe instance isn't running", %{
@@ -175,6 +223,7 @@ defmodule ImagePipeServer.StatsTest do
 
     assert %{
              "max_bytes" => 10_000_000,
+             "max_entries" => 610,
              "hits" => 0,
              "misses" => 1,
              "read_errors" => 0,
@@ -203,6 +252,7 @@ defmodule ImagePipeServer.StatsTest do
     assert conn.resp_body =~ ~s(image_pipe_cache_max_bytes{cache="output"} 10000000\n)
     assert conn.resp_body =~ ~s(image_pipe_cache_refused{cache="output"} 0\n)
     assert conn.resp_body =~ ~s(image_pipe_cache_available{cache="output"} 1\n)
+    assert conn.resp_body =~ ~s(image_pipe_cache_max_entries{cache="output"} 610\n)
     assert conn.resp_body =~ ~r/image_pipe_cache_disk_free_bytes\{cache="output"\} \d+\n/
     assert conn.resp_body =~ ~s(image_pipe_cache_max_remembered_entries{cache="output"} 1000\n)
     assert conn.resp_body =~ ~s(image_pipe_cache_max_remembered_bytes{cache="output"} 67108864\n)

@@ -121,7 +121,9 @@ defmodule ImagePipe.Test.CacheObserver do
   defp read(cache, hash) do
     with {:ok, paths} <- Store.paths_from_hash(hash, cache),
          {:ok, metadata} <- Store.metadata(%ImagePipe.Cache.Key{hash: hash, data: []}, cache),
-         {:ok, body} <- File.read(Path.join(paths.dir, metadata.body_filename)) do
+         {:ok, file} <- File.read(Path.join(paths.dir, metadata.filename)),
+         size = metadata.body_byte_size,
+         <<body::binary-size(^size), _metadata::binary>> <- file do
       {:ok, metadata, body}
     else
       _missing -> :error

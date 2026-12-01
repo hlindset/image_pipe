@@ -1,8 +1,9 @@
 defmodule ImagePipe.Cache.File do
-  # A cache body whose size matches its metadata. Bodies are hashed and
-  # synced to disk when written and never rewritten in place, so a hit checks
-  # only the size, which catches truncation. Close it after delivery,
-  # including HEAD and 304.
+  # A cache body: the first `size` bytes of an entry file, which holds the
+  # entry's metadata after it. Entry files are hashed and synced to disk when
+  # written and never rewritten in place, so a hit checks only the file's
+  # length, which catches truncation. Close it after delivery, including HEAD
+  # and 304.
   #
   # A body read from disk is open. A remembered one isn't touched: the
   # cache's record of it says it exists, and delivery sends it by path. A
@@ -11,12 +12,13 @@ defmodule ImagePipe.Cache.File do
   # outside ImagePipe that truncates a body in place isn't caught on a
   # remembered hit.
   @moduledoc false
-  @enforce_keys [:io, :size, :path]
+  @enforce_keys [:io, :size, :length, :path]
   defstruct @enforce_keys ++ [remembered: nil]
 
   @type t :: %__MODULE__{
           io: :file.io_device() | nil,
           size: non_neg_integer(),
+          length: pos_integer(),
           path: Path.t(),
           remembered: {Path.t(), String.t()} | nil
         }
@@ -25,22 +27,29 @@ defmodule ImagePipe.Cache.File do
   alias ImagePipe.Cache.FileSystem.Memo
 
   @doc false
-  def open(path, size) do
+  # `length` is the entry file's, the body's `size` and its metadata's.
+  def open(path, size, length) do
     case :file.open(path, [:read, :binary, :raw]) do
-      {:ok, io} -> check_size(%__MODULE__{io: io, size: size, path: path})
+      {:ok, io} -> check_length(%__MODULE__{io: io, size: size, length: length, path: path})
       {:error, :enoent} -> :miss
       {:error, reason} -> {:error, {:body_read, reason}}
     end
   end
 
   @doc false
-  def remembered(path, size, root, key_hash),
-    do: %__MODULE__{io: nil, size: size, path: path, remembered: {root, key_hash}}
+  def remembered(path, size, length, root, key_hash),
+    do: %__MODULE__{
+      io: nil,
+      size: size,
+      length: length,
+      path: path,
+      remembered: {root, key_hash}
+    }
 
   # Opens a remembered body, forgetting it if it won't open.
   @doc false
   def ensure_open(%__MODULE__{io: nil} = file) do
-    case open(file.path, file.size) do
+    case open(file.path, file.size, file.length) do
       {:ok, opened} ->
         {:ok, opened}
 
@@ -56,9 +65,9 @@ defmodule ImagePipe.Cache.File do
   def forget(%__MODULE__{remembered: {root, key_hash}}), do: Memo.drop(root, key_hash)
   def forget(%__MODULE__{}), do: :ok
 
-  defp check_size(file) do
+  defp check_length(file) do
     case :file.read_file_info(file.io, time: :posix) do
-      {:ok, info} when elem(info, 1) == file.size ->
+      {:ok, info} when elem(info, 1) == file.length ->
         {:ok, file}
 
       {:ok, _info} ->
@@ -74,30 +83,34 @@ defmodule ImagePipe.Cache.File do
     {:error, {:invalid_metadata, reason}}
   end
 
-  # A remembered body is opened for the stream and closed when it ends.
+  # A remembered body is opened for the stream and closed when it ends. The
+  # stream reads by offset and stops at the end of the body, before the
+  # metadata.
   def stream(%__MODULE__{io: nil} = file) do
     Stream.resource(
       fn ->
         case ensure_open(file) do
           {:ok, opened} ->
-            opened.io
+            {opened.io, 0, opened.size}
 
           _failure ->
             raise File.Error, reason: :enoent, action: "open cached body", path: file.path
         end
       end,
       &read_chunk/1,
-      &:file.close/1
+      fn {io, _offset, _size} -> :file.close(io) end
     )
   end
 
-  def stream(%__MODULE__{io: io}),
-    do: Stream.resource(fn -> io end, &read_chunk/1, fn _io -> :ok end)
+  def stream(%__MODULE__{io: io, size: size}),
+    do: Stream.resource(fn -> {io, 0, size} end, &read_chunk/1, fn _state -> :ok end)
 
-  defp read_chunk(io) do
-    case :file.read(io, @chunk_size) do
-      {:ok, bytes} -> {[bytes], io}
-      :eof -> {:halt, io}
+  defp read_chunk({_io, size, size} = state), do: {:halt, state}
+
+  defp read_chunk({io, offset, size}) do
+    case :file.pread(io, offset, min(@chunk_size, size - offset)) do
+      {:ok, bytes} -> {[bytes], {io, offset + byte_size(bytes), size}}
+      :eof -> raise File.Error, reason: :eof, action: "read cached body"
       {:error, reason} -> raise File.Error, reason: reason, action: "read cached body"
     end
   end

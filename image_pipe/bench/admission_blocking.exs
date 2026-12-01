@@ -88,7 +88,7 @@ defmodule AdmissionBlockingBench do
 
       :ok = Store.verify(cache_key, opts)
       state = :sys.get_state(admission)
-      bodies = Path.wildcard(Path.join(root, "**/*.body"))
+      entries = Path.wildcard(Path.join(root, "*/*.entry"))
 
       output(%{
         scenario: "hash",
@@ -107,7 +107,7 @@ defmodule AdmissionBlockingBench do
         mixed_commit_median_ms: median(mixed),
         mixed_commit_p95_ms: percentile(mixed, 0.95),
         accounted_bytes: state.window_bytes + state.probationary_bytes + state.protected_bytes,
-        disk_body_bytes: Enum.sum(Enum.map(bodies, &File.stat!(&1).size)),
+        disk_entry_bytes: Enum.sum(Enum.map(entries, &File.stat!(&1).size)),
         temporary_files: length(Path.wildcard(Path.join(root, "**/*.tmp"), match_dot: true)),
         publication_process: "Admission"
       })
@@ -142,8 +142,7 @@ defmodule AdmissionBlockingBench do
         end
 
       {elapsed, result} = Task.await(task, :infinity)
-      temporary_body_exists = File.exists?(prepared.temp_body_path)
-      temporary_metadata_exists = File.exists?(prepared.temp_meta_path)
+      temporary_entry_exists = File.exists?(prepared.temp_path)
       {:messages, messages} = Process.info(admission, :messages)
       queued = Enum.count(messages, &match?({:"$gen_call", _, {:commit, _, _}}, &1))
       :sys.resume(admission)
@@ -154,10 +153,9 @@ defmodule AdmissionBlockingBench do
         injected_delay: "Admission suspended until caller timed out",
         elapsed_ms: elapsed / 1000,
         result: inspect(result),
-        temporary_body_exists: temporary_body_exists,
-        temporary_metadata_exists: temporary_metadata_exists,
+        temporary_entry_exists: temporary_entry_exists,
         queued_commits_after_timeout: queued,
-        metadata_published: File.exists?(prepared.paths.meta_path),
+        entry_published: Store.entry_filenames(prepared.paths.dir, prepared.paths.hash) != [],
         temporary_files_after_resume:
           length(Path.wildcard(Path.join(root, "**/*.tmp"), match_dot: true)),
         accounted_bytes: state.window_bytes + state.probationary_bytes + state.protected_bytes
@@ -180,9 +178,9 @@ defmodule AdmissionBlockingBench do
 
     {:ok, paths} = FileSystem.paths(key("orphan"), root: root)
     File.mkdir_p!(paths.dir)
-    orphan = Path.join(paths.dir, "#{paths.hash}.#{digest("orphan")}.body")
-    File.write!(orphan, "orphan")
-    File.touch!(orphan, System.os_time(:second) - 7200)
+    # A file of the two-file layout, which the startup sweep removes.
+    legacy = Path.join(paths.dir, "#{paths.hash}.meta")
+    File.write!(legacy, "legacy")
     prefix = [:admission_blocking_bench]
     handler = make_ref()
     parent = self()
@@ -245,7 +243,7 @@ defmodule AdmissionBlockingBench do
         p95_reconcile_callback_ms: percentile(callbacks, 0.95),
         max_reconcile_callback_ms: Enum.max(callbacks),
         scan_exit: inspect(scan_exit),
-        orphan_swept: not File.exists?(orphan)
+        legacy_swept: not File.exists?(legacy)
       })
     after
       :telemetry.detach(handler)

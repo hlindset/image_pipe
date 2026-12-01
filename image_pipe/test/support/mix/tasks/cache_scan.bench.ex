@@ -42,7 +42,7 @@ defmodule Mix.Tasks.CacheScan.Bench do
   end
 
   defp generate(root, entries) do
-    marker = Path.join(root, ".generated-#{entries}")
+    marker = Path.join(root, ".generated-entries-#{entries}")
 
     unless File.exists?(marker) do
       Mix.shell().info("generating #{entries} entries in #{root}")
@@ -64,28 +64,29 @@ defmodule Mix.Tasks.CacheScan.Bench do
     hash = :crypto.hash(:sha256, <<index::64>>) |> Base.encode16(case: :lower)
     body = <<index::64>>
     sha = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
-    body_filename = Store.body_filename(hash, sha, byte_size(body), 1_000)
     {:ok, paths} = FileSystem.paths_from_hash(hash, root: root)
     File.mkdir_p!(paths.dir)
 
-    metadata = %{
-      metadata_version: 2,
-      content_type: "image/webp",
-      headers: [],
-      created_at: "2026-10-23T00:00:00Z",
-      body_byte_size: byte_size(body),
-      body_sha256: sha,
-      body_filename: body_filename,
-      cost_us: 1_000,
-      debug: nil,
-      representation: nil
-    }
+    metadata =
+      :erlang.term_to_binary(
+        %{
+          metadata_version: Store.metadata_version(),
+          content_type: "image/webp",
+          headers: [],
+          created_at: "2026-10-23T00:00:00Z",
+          body_byte_size: byte_size(body),
+          body_sha256: sha,
+          cost_us: 1_000,
+          debug: nil,
+          representation: nil
+        },
+        [:deterministic]
+      )
 
-    body_path = Path.join(paths.dir, body_filename)
-    File.write!(body_path, body)
-    File.write!(paths.meta_path, :erlang.term_to_binary(metadata, [:deterministic]))
-    File.touch!(body_path, aged)
-    File.touch!(paths.meta_path, aged)
+    filename = Store.entry_filename(hash, sha, byte_size(body), 1_000, byte_size(metadata))
+    path = Path.join(paths.dir, filename)
+    File.write!(path, [body, metadata])
+    File.touch!(path, aged)
   end
 
   defp measure(root, trace?) do

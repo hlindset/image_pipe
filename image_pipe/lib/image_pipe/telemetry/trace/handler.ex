@@ -41,8 +41,9 @@ defmodule ImagePipe.Telemetry.Trace.Handler do
     :entry,
     # files a sweep removed, per kind
     :temps,
-    :bodies,
+    :replaced,
     :unreadable,
+    :legacy,
     :staged,
     # an original held in memory instead of a staged file, and why
     :staging,

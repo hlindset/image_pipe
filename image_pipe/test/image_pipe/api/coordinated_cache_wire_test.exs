@@ -240,7 +240,7 @@ defmodule ImagePipe.API.CoordinatedCacheWireTest do
       assert {:ok, _} = run(shared, IP.URL.new(), input)
     end
 
-    assert Path.wildcard(Path.join(root, "**/*.body")) == []
+    assert Path.wildcard(Path.join(root, "**/*.entry")) == []
 
     for inputs <- [
           [unknown: "secret"],
@@ -251,7 +251,7 @@ defmodule ImagePipe.API.CoordinatedCacheWireTest do
     end
 
     refute_received {:origin, _, _}
-    assert Path.wildcard(Path.join(root, "**/*.body")) == []
+    assert Path.wildcard(Path.join(root, "**/*.entry")) == []
   end
 
   test "native execution honors no-store and rejects expiry before source or cache access", %{
@@ -267,7 +267,7 @@ defmodule ImagePipe.API.CoordinatedCacheWireTest do
              )
 
     refute_received {:origin, _, _}
-    assert Path.wildcard(Path.join(root, "**/*.body")) == []
+    assert Path.wildcard(Path.join(root, "**/*.entry")) == []
     Agent.update(state, &%{&1 | control: "no-store"})
     assert {:ok, _} = native(shared, 12)
     assert_receive {:origin, _, []}
@@ -320,6 +320,29 @@ defmodule ImagePipe.API.CoordinatedCacheWireTest do
     refute refreshed.resp_body == first.data
     assert {:ok, current} = native(shared, 12)
     assert current.data == refreshed.resp_body
+  end
+
+  test "a stale hit served to a transient request refreshes the stored image", %{
+    config: config,
+    state: state
+  } do
+    path = "/w=12/format=png/transient/debug/src/https://origin.test/image.png"
+    Agent.update(state, &%{&1 | control: "public, max-age=1, stale-while-revalidate=30"})
+    first = request(config, 12)
+    Agent.update(state, &%{&1 | now: 1_002, block: true, version: 2})
+
+    stale = call(conn(:get, path), config)
+    assert stale.resp_body == first.resp_body
+    assert_receive {:blocked, worker}
+    monitor = Process.monitor(worker)
+    send(worker, :continue)
+    assert_receive {:DOWN, ^monitor, :process, ^worker, _}, 5_000
+    Caches.await_writes(config)
+    Agent.update(state, &%{&1 | block: false})
+
+    refreshed = call(conn(:get, path), config)
+    assert get_resp_header(refreshed, "x-imagepipe-cache") == ["hit"]
+    refute refreshed.resp_body == first.resp_body
   end
 
   test "concurrent native and HTTP requests coordinate the same source fetch", %{

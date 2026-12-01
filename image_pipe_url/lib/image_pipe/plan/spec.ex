@@ -26,6 +26,7 @@ defmodule ImagePipe.Plan.Spec do
             attachment?: false,
             cachebuster: nil,
             priority: :normal,
+            transient?: false,
             expires: nil,
             debug?: false,
             ignored: []
@@ -39,6 +40,7 @@ defmodule ImagePipe.Plan.Spec do
           attachment?: boolean(),
           cachebuster: String.t() | nil,
           priority: :normal | :low,
+          transient?: boolean(),
           expires: pos_integer() | nil,
           debug?: boolean(),
           ignored: [Issue.t()]
@@ -179,6 +181,7 @@ defmodule ImagePipe.Plan.Spec do
       attachment?: Map.get(options, :attachment, false),
       cachebuster: Map.get(options, :cachebuster),
       priority: Map.get(options, :priority, :normal),
+      transient?: Map.get(options, :transient, false),
       expires: Map.get(options, :expires),
       debug?: Map.get(options, :debug, false)
     }

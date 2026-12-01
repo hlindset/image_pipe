@@ -8,6 +8,7 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
   alias ImagePipe.Cache.FileSystem.Sketch
   alias ImagePipe.Cache.FileSystem.Store
   alias ImagePipe.Cache.Key
+  alias ImagePipe.Test.CacheEntries
   alias ImagePipe.Test.Caches
 
   setup do
@@ -55,10 +56,10 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     pid = start_supervised!({Admission, base_opts(registry: registry, tmp_dir: tmp_dir)})
     Admission.await_scan(pid)
     key_hash = hash("late")
-    body_filename = Store.body_filename(key_hash, hash("body"), 100, 1_000)
+    filename = Store.entry_filename(key_hash, hash("body"), 100, 1_000, 50)
 
     :sys.suspend(pid)
-    assert Admission.decide(pid, body_filename, 0, 10) == {:error, :admission_timeout}
+    assert Admission.decide(pid, filename, 0, 10) == {:error, :admission_timeout}
     :sys.resume(pid)
 
     state = :sys.get_state(pid)
@@ -88,15 +89,13 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     pid = start_supervised!({Admission, opts})
     Admission.await_scan(pid)
     hash = hex_hash("c")
-    put_disk_entry(tmp_dir, hash, "persisted body")
-    {:ok, paths} = FileSystem.paths_from_hash(hash, root: tmp_dir)
-    {:ok, descriptor, _} = FileSystem.read_descriptor(paths.meta_path)
+    descriptor = put_disk_entry(tmp_dir, hash, "persisted body")
     Admission.hit(pid, descriptor)
 
     assert entry_row(pid, hash) ==
-             {hash, byte_size("persisted body"), 0, descriptor.body_filename}
+             {hash, byte_size("persisted body"), 0, descriptor.filename}
 
-    assert stored_bytes(pid) == Policy.charged_bytes(byte_size("persisted body"))
+    assert stored_bytes(pid) == charged(descriptor)
   end
 
   test "hit/2 on an untracked key deleted since it was read is dropped",
@@ -105,10 +104,8 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     pid = start_supervised!({Admission, opts})
     Admission.await_scan(pid)
     hash = hex_hash("f")
-    put_disk_entry(tmp_dir, hash, "persisted body")
-    {:ok, paths} = FileSystem.paths_from_hash(hash, root: tmp_dir)
-    {:ok, descriptor, _} = FileSystem.read_descriptor(paths.meta_path)
-    remove_disk_entry(paths, descriptor)
+    descriptor = put_disk_entry(tmp_dir, hash, "persisted body")
+    remove_disk_entry(tmp_dir, descriptor)
     Admission.hit(pid, descriptor)
 
     assert entry_row(pid, hash) == nil
@@ -136,7 +133,7 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
   test "boot sweeps leftovers after the scan", %{registry: registry, tmp_dir: tmp_dir} do
     opts = base_opts(registry: registry, tmp_dir: tmp_dir)
 
-    dir = Path.join([tmp_dir, "aa", "aa"])
+    dir = Path.join([tmp_dir, "aa"])
     File.mkdir_p!(dir)
     leftover = Path.join(dir, ".#{String.duplicate("a", 64)}.Ab_c-dE.tmp")
     File.write!(leftover, "bytes")
@@ -207,11 +204,10 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
   } do
     hash = hex_hash("e1")
     put_disk_entry(tmp_dir, hash, String.duplicate("x", 4_000))
-    {:ok, paths} = FileSystem.paths_from_hash(hash, root: tmp_dir)
-    File.write!(paths.meta_path, "not a term")
 
-    for path <- Path.wildcard(Path.join(paths.dir, "*")),
-        do: File.touch!(path, System.os_time(:second) - 7_200)
+    tmp_dir
+    |> CacheEntries.files()
+    |> Enum.each(&(&1 |> CacheEntries.corrupt_metadata!() |> CacheEntries.age!()))
 
     pid = start_supervised!({Admission, base_opts(registry: registry, tmp_dir: tmp_dir)})
     :ok = Admission.await_scan(pid)
@@ -220,15 +216,20 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     assert stored_bytes(pid) == 0
   end
 
-  test "the scan ignores a body name with a signed size", %{registry: registry, tmp_dir: tmp_dir} do
+  test "the scan ignores an entry name with a signed size", %{
+    registry: registry,
+    tmp_dir: tmp_dir
+  } do
     hash = hex_hash("e2")
-    put_disk_entry(tmp_dir, hash, "body")
-    {:ok, paths} = FileSystem.paths_from_hash(hash, root: tmp_dir)
-    [body] = Path.wildcard(Path.join(paths.dir, "*.body"))
+    descriptor = put_disk_entry(tmp_dir, hash, "body")
+    path = disk_path(tmp_dir, descriptor)
 
     File.rename!(
-      body,
-      Path.join(paths.dir, "#{hash}.#{String.duplicate("a", 64)}.-9000000.0.body")
+      path,
+      Path.join(
+        Path.dirname(path),
+        "#{hash}.#{descriptor.body_sha256}.-9000000.0.#{descriptor.meta_bytes}.entry"
+      )
     )
 
     pid = start_supervised!({Admission, base_opts(registry: registry, tmp_dir: tmp_dir)})
@@ -339,7 +340,7 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
           do: :ok = put_entry(pool, "cost-#{cost}", 1_000, cost)
 
       # Charged more than two entries but no more than three.
-      assert :ok = put_entry(pool, "candidate", 4 * 4096, 1_000_000)
+      assert :ok = put_entry(pool, "candidate", 2 * 4096, 1_000_000)
 
       for cost <- [1_000, 2_000, 3_000] do
         refute tracked?(pid, "cost-#{cost}")
@@ -348,7 +349,9 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
 
       assert tracked?(pid, "cost-4000")
       assert tracked?(pid, "candidate")
-      assert stored_bytes(pid) == Policy.charged_bytes(1_000) + Policy.charged_bytes(4 * 4096)
+
+      assert stored_bytes(pid) ==
+               charged(descriptor(pid, "cost-4000")) + charged(descriptor(pid, "candidate"))
     end
 
     test "a rejected replacement leaves the entry it would replace", ctx do
@@ -370,39 +373,122 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     end
   end
 
-  test "background scan builds entries from body filenames", %{
-    registry: registry,
-    tmp_dir: tmp_dir
-  } do
-    hash = hex_hash("a")
-    put_disk_entry(tmp_dir, hash, "encoded image body", 1_234)
-    {:ok, paths} = FileSystem.paths_from_hash(hash, root: tmp_dir)
-    {:ok, descriptor, _mtime} = FileSystem.read_descriptor(paths.meta_path)
+  describe "entry limit" do
+    # Three entries: each takes one file, and the cap has three inodes'
+    # worth of bytes. Their bytes take a quarter of the cap.
+    @bytes_per_inode 16_384
+    @entry_cap 3 * @bytes_per_inode
 
-    pid = start_supervised!({Admission, base_opts(registry: registry, tmp_dir: tmp_dir)})
-    Admission.await_scan(pid, 5_000)
+    defp start_limited(ctx) do
+      pid = start_cache(ctx, @entry_cap, bytes_per_inode: @bytes_per_inode)
+      pool = [root: ctx.tmp_dir, max_size_bytes: @entry_cap]
+      for seed <- ["a", "b", "c"], do: :ok = put_entry(pool, seed, 1_000, 1_000)
+      {pid, pool}
+    end
 
-    size = byte_size("encoded image body")
-    assert entry_row(pid, hash) == {hash, size, 1_234, descriptor.body_filename}
-    assert stored_bytes(pid) == Policy.charged_bytes(size)
+    test "a new key at the limit evicts an entry", ctx do
+      {pid, pool} = start_limited(ctx)
+
+      assert :ok = put_entry(pool, "costly", 1_000, 100_000)
+
+      assert tracked?(pid, "costly")
+      assert Enum.count(["a", "b", "c"], &tracked?(pid, &1)) == 2
+      assert entry_count(pid) == 3
+      assert length(CacheEntries.files(ctx.tmp_dir)) == 3
+      assert stored_bytes(pid) == 3 * Policy.charged_bytes(1_000)
+    end
+
+    test "a new key at the limit that loses the gate is rejected", ctx do
+      {pid, pool} = start_limited(ctx)
+
+      assert {:ok, :rejected} = put_entry(pool, "cheap", 1_000, 10)
+
+      refute tracked?(pid, "cheap")
+      assert Enum.all?(["a", "b", "c"], &tracked?(pid, &1))
+    end
+
+    test "a replacement at the limit evicts nothing", ctx do
+      {pid, pool} = start_limited(ctx)
+
+      # Cheap enough to lose the gate, had it needed a victim.
+      assert :ok = put_bytes(pool, key("a"), String.duplicate("r", 1_000), 10)
+
+      assert Enum.all?(["a", "b", "c"], &tracked?(pid, &1))
+      assert entry_count(pid) == 3
+    end
+
+    test "a write into a cache over its entry limit evicts one entry", ctx do
+      {pid, pool} = start_limited(ctx)
+
+      # As after the limit was lowered, before the batches catch up.
+      :sys.replace_state(pid, &%{&1 | max_entries: 1})
+
+      assert :ok = put_entry(pool, "costly", 1_000, 100_000)
+      assert entry_count(pid) == 3
+    end
+
+    test "bytes_per_inode: 0 sets no limit", ctx do
+      pid = start_cache(ctx, @entry_cap, bytes_per_inode: 0)
+      pool = [root: ctx.tmp_dir, max_size_bytes: @entry_cap]
+
+      for index <- 1..8, do: assert(:ok = put_entry(pool, "entry-#{index}", 1_000, 1_000))
+
+      assert entry_count(pid) == 8
+    end
+
+    test "the startup scan evicts down to the limit", ctx do
+      hashes = for seed <- ["e1", "e2", "e3", "e4", "e5"], do: hex_hash(seed)
+      for hash <- hashes, do: put_disk_entry(ctx.tmp_dir, hash, String.duplicate("x", 1_000))
+
+      pid = start_cache(ctx, @entry_cap, bytes_per_inode: @bytes_per_inode)
+
+      assert entry_count(pid) == 3
+      assert stored_bytes(pid) == 3 * Policy.charged_bytes(1_000)
+      assert length(CacheEntries.files(ctx.tmp_dir)) == 3
+    end
+
+    test "a hit that counts an untracked entry over the limit evicts back to it", ctx do
+      {pid, _pool} = start_limited(ctx)
+
+      descriptor = put_disk_entry(ctx.tmp_dir, hex_hash("e6"), String.duplicate("x", 1_000))
+      Admission.hit(pid, descriptor)
+      _ = :sys.get_state(pid)
+
+      assert entry_count(pid) == 3
+    end
   end
 
-  test "background scan reads no metadata for a key with one body", %{
+  test "background scan builds entries from entry filenames", %{
     registry: registry,
     tmp_dir: tmp_dir
   } do
     hash = hex_hash("a")
-    put_disk_entry(tmp_dir, hash, "encoded image body", 1_234)
-    {:ok, paths} = FileSystem.paths_from_hash(hash, root: tmp_dir)
-    {:ok, descriptor, _mtime} = FileSystem.read_descriptor(paths.meta_path)
-    File.write!(paths.meta_path, "not metadata")
+    descriptor = put_disk_entry(tmp_dir, hash, "encoded image body", 1_234)
 
     pid = start_supervised!({Admission, base_opts(registry: registry, tmp_dir: tmp_dir)})
     Admission.await_scan(pid, 5_000)
 
     size = byte_size("encoded image body")
-    assert entry_row(pid, hash) == {hash, size, 1_234, descriptor.body_filename}
-    assert stored_bytes(pid) == Policy.charged_bytes(size)
+    assert entry_row(pid, hash) == {hash, size, 1_234, descriptor.filename}
+    assert stored_bytes(pid) == charged(descriptor)
+  end
+
+  test "background scan reads no metadata for a key with one entry file", %{
+    registry: registry,
+    tmp_dir: tmp_dir
+  } do
+    hash = hex_hash("a")
+    descriptor = put_disk_entry(tmp_dir, hash, "encoded image body", 1_234)
+    CacheEntries.corrupt_metadata!(disk_path(tmp_dir, descriptor))
+    # The sweep checks metadata only for another version's entries.
+    File.write!(Path.join(tmp_dir, ".metadata-version"), "#{Store.metadata_version()}")
+
+    pid = start_supervised!({Admission, base_opts(registry: registry, tmp_dir: tmp_dir)})
+    Admission.await_scan(pid, 5_000)
+
+    size = byte_size("encoded image body")
+    assert entry_row(pid, hash) == {hash, size, 1_234, descriptor.filename}
+    assert stored_bytes(pid) == charged(descriptor)
   end
 
   test "scan does not overwrite a key already inserted by runtime traffic", %{
@@ -411,25 +497,22 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
   } do
     hash = hex_hash("b")
     # Pre-place an entry on disk with one size.
-    put_disk_entry(tmp_dir, hash, "old-on-disk-body")
-    {:ok, paths} = FileSystem.paths_from_hash(hash, root: tmp_dir)
-    {:ok, snapshot, _mtime} = FileSystem.read_descriptor(paths.meta_path)
-    remove_disk_entry(paths, snapshot)
+    snapshot = put_disk_entry(tmp_dir, hash, "old-on-disk-body")
+    remove_disk_entry(tmp_dir, snapshot)
 
     opts = base_opts(registry: registry, tmp_dir: tmp_dir)
     pid = start_supervised!({Admission, opts})
 
     Admission.await_scan(pid, 5_000)
-    put_disk_entry(tmp_dir, hash, String.duplicate("x", 4_321))
-    {:ok, runtime_descriptor, _} = FileSystem.read_descriptor(paths.meta_path)
+    runtime_descriptor = put_disk_entry(tmp_dir, hash, String.duplicate("x", 4_321))
     Admission.hit(pid, runtime_descriptor)
     assert :ok = apply_snapshot(pid, snapshot)
 
     # The runtime entry survives; the scan did not overwrite it with the
     # snapshot, which has a different size and body.
-    assert {^hash, 4_321, _cost, body_filename} = entry_row(pid, hash)
-    assert body_filename == runtime_descriptor.body_filename
-    assert stored_bytes(pid) == Policy.charged_bytes(4_321)
+    assert {^hash, 4_321, _cost, filename} = entry_row(pid, hash)
+    assert filename == runtime_descriptor.filename
+    assert stored_bytes(pid) == charged(runtime_descriptor)
   end
 
   # Puts Admission back in the state it keeps while a startup scan runs, so the
@@ -446,21 +529,19 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     pid
   end
 
-  defp snapshot(root, hash) do
-    {:ok, paths} = FileSystem.paths_from_hash(hash, root: root)
-    {:ok, descriptor, _mtime} = FileSystem.read_descriptor(paths.meta_path)
-    {paths, descriptor}
-  end
-
   defp apply_snapshot(pid, entry) do
-    {:ok, row} = FileSystem.Store.body_row(entry.body_filename)
+    {:ok, row} = Store.entry_row(entry.filename)
     GenServer.call(pid, {:apply_scan_batch, [row]})
   end
 
-  defp remove_disk_entry(paths, descriptor) do
-    File.rm!(paths.meta_path)
-    File.rm!(Path.join(paths.dir, descriptor.body_filename))
+  defp remove_disk_entry(root, descriptor), do: File.rm!(disk_path(root, descriptor))
+
+  defp disk_path(root, descriptor) do
+    {:ok, paths} = FileSystem.paths_from_hash(descriptor.key_hash, root: root)
+    Path.join(paths.dir, descriptor.filename)
   end
+
+  defp charged(descriptor), do: Policy.charged(descriptor)
 
   test "a scan snapshot of an entry evicted mid-scan is skipped", ctx do
     hash = hex_hash("e")
@@ -468,13 +549,12 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     opts = base_opts(registry: ctx.registry, tmp_dir: ctx.tmp_dir, max_size_bytes: max_size_bytes)
 
     during_scan(ctx, opts, fn pid ->
-      put_disk_entry(ctx.tmp_dir, hash, String.duplicate("x", 100))
-      {_paths, entry} = snapshot(ctx.tmp_dir, hash)
+      entry = put_disk_entry(ctx.tmp_dir, hash, String.duplicate("x", 100))
 
       # A hit tracks the entry before the scan reaches it, and the over-cap
       # entry is then evicted.
       Admission.hit(pid, entry)
-      assert stored_bytes(pid) == Policy.charged_bytes(100)
+      assert stored_bytes(pid) == charged(entry)
       assert :ok = GenServer.call(pid, :reconcile_to_cap)
       assert stored_bytes(pid) == 0
 
@@ -488,40 +568,44 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     cap = 2 * Policy.charged_bytes(500)
     opts = base_opts(registry: ctx.registry, tmp_dir: ctx.tmp_dir, max_size_bytes: cap)
 
+    test = self()
+
     pid =
       during_scan(ctx, opts, fn pid ->
-        put_disk_entry(ctx.tmp_dir, hash, String.duplicate("x", 500))
-        {paths, entry} = snapshot(ctx.tmp_dir, hash)
+        entry = put_disk_entry(ctx.tmp_dir, hash, String.duplicate("x", 500))
+        send(test, {:entry, entry})
         pool = [root: ctx.tmp_dir, max_size_bytes: cap]
 
         assert {:ok, :rejected} =
                  put_bytes(pool, %Key{hash: hash, data: []}, String.duplicate("y", cap))
 
         assert :ok = apply_snapshot(pid, entry)
-        assert File.exists?(paths.meta_path)
+        assert File.exists?(disk_path(ctx.tmp_dir, entry))
       end)
 
+    assert_received {:entry, entry}
     assert entry_row(pid, hash) != nil
-    assert stored_bytes(pid) == Policy.charged_bytes(500)
+    assert stored_bytes(pid) == charged(entry)
   end
 
-  test "a write replacing an entry the scan hasn't reached deletes the old body", ctx do
+  test "a write replacing an entry the scan hasn't reached deletes the old file", ctx do
     hash = hex_hash("d3")
     opts = base_opts(registry: ctx.registry, tmp_dir: ctx.tmp_dir)
 
     pid =
       during_scan(ctx, opts, fn pid ->
-        put_disk_entry(ctx.tmp_dir, hash, "old body")
-        {paths, entry} = snapshot(ctx.tmp_dir, hash)
+        entry = put_disk_entry(ctx.tmp_dir, hash, "old body")
         pool = [root: ctx.tmp_dir, max_size_bytes: 1_000_000]
 
         assert :ok = put_bytes(pool, %Key{hash: hash, data: []}, "new body")
         assert :ok = apply_snapshot(pid, entry)
 
-        assert [_one] = Path.wildcard(Path.join(paths.dir, "*.body"))
+        assert [_one] = CacheEntries.files(ctx.tmp_dir)
       end)
 
-    assert stored_bytes(pid) == Policy.charged_bytes(byte_size("new body"))
+    [path] = CacheEntries.files(ctx.tmp_dir)
+    assert {"new body", _metadata} = CacheEntries.read!(path)
+    assert stored_bytes(pid) == charged(Store.descriptor(Path.basename(path)))
   end
 
   test "a stale sweep report doesn't forget an entry committed since", ctx do
@@ -529,12 +613,13 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     pool = [root: ctx.tmp_dir, max_size_bytes: 1_000_000]
     :ok = put_entry(pool, "a", 700, 1_000)
 
-    # The sweep removed an older, undecodable metadata file for the key before
-    # this commit and reports it only now.
-    GenServer.cast(pid, {:swept, [{hash("a"), :meta}]})
+    # The sweep removed an older entry file for the key before this commit and
+    # reports it only now.
+    old = Store.entry_filename(hash("a"), hash("old body"), 700, 1_000, 100)
+    GenServer.cast(pid, {:swept, [{hash("a"), old}]})
 
     assert tracked?(pid, "a")
-    assert stored_bytes(pid) == Policy.charged_bytes(700)
+    assert stored_bytes(pid) == charged(descriptor(pid, "a"))
   end
 
   test "a hit that counts an untracked entry over the cap evicts back under it", ctx do
@@ -544,8 +629,7 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     for seed <- ["a", "b", "c"], do: :ok = put_entry(pool, seed, 300, 1_000)
 
     hash = hex_hash("e3")
-    put_disk_entry(ctx.tmp_dir, hash, String.duplicate("x", 400))
-    {_paths, descriptor} = snapshot(ctx.tmp_dir, hash)
+    descriptor = put_disk_entry(ctx.tmp_dir, hash, String.duplicate("x", 400))
     Admission.hit(pid, descriptor)
     _ = :sys.get_state(pid)
 
@@ -583,20 +667,22 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     tmp_dir: tmp_dir
   } do
     hashes = for seed <- ["c1", "c2", "c3"], do: hex_hash(seed)
-    for hash <- hashes, do: put_disk_entry(tmp_dir, hash, String.duplicate("x", 4_000))
+
+    [entry | _rest] =
+      for hash <- hashes, do: put_disk_entry(tmp_dir, hash, String.duplicate("x", 4_000))
 
     # All three overshoot the cap; evicting one fits.
-    max_size_bytes = 2 * Policy.charged_bytes(4_000) + 1_000
+    max_size_bytes = 2 * charged(entry) + 1_000
     opts = base_opts(registry: registry, tmp_dir: tmp_dir, max_size_bytes: max_size_bytes)
     pid = start_supervised!({Admission, opts})
     Admission.await_scan(pid, 5_000)
 
-    assert stored_bytes(pid) == 2 * Policy.charged_bytes(4_000)
+    assert stored_bytes(pid) == 2 * charged(entry)
 
     remaining =
       Enum.filter(hashes, fn hash ->
         {:ok, paths} = FileSystem.paths_from_hash(hash, root: tmp_dir)
-        File.exists?(paths.meta_path)
+        Store.entry_filenames(paths.dir, hash) != []
       end)
 
     assert length(remaining) == 2
@@ -608,11 +694,11 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     tmp_dir: tmp_dir
   } do
     [cheap, dear_a, dear_b] = for seed <- ["d1", "d2", "d3"], do: hex_hash(seed)
-    put_disk_entry(tmp_dir, cheap, String.duplicate("x", 4_000), 1_000)
+    entry = put_disk_entry(tmp_dir, cheap, String.duplicate("x", 4_000), 1_000)
     put_disk_entry(tmp_dir, dear_a, String.duplicate("x", 4_000), 90_000)
     put_disk_entry(tmp_dir, dear_b, String.duplicate("x", 4_000), 90_000)
 
-    max_size_bytes = 2 * Policy.charged_bytes(4_000) + 1_000
+    max_size_bytes = 2 * charged(entry) + 1_000
     opts = base_opts(registry: registry, tmp_dir: tmp_dir, max_size_bytes: max_size_bytes)
     pid = start_supervised!({Admission, opts})
     Admission.await_scan(pid, 5_000)
@@ -622,8 +708,13 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     assert entry_row(pid, dear_b) != nil
   end
 
-  defp start_cache(ctx, max_size_bytes) do
-    opts = base_opts(registry: ctx.registry, tmp_dir: ctx.tmp_dir, max_size_bytes: max_size_bytes)
+  defp start_cache(ctx, max_size_bytes, overrides \\ []) do
+    opts =
+      base_opts(
+        [registry: ctx.registry, tmp_dir: ctx.tmp_dir, max_size_bytes: max_size_bytes] ++
+          overrides
+      )
+
     pid = start_supervised!({Admission, opts})
     Admission.await_scan(pid)
     pid
@@ -666,34 +757,37 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
   defp tracked?(pid, seed), do: entry_row(pid, hash(seed)) != nil
 
   # Admission keeps both hashes raw in its rows. This gives the row back in
-  # the hex the rest of the cache uses, with the body filename it stands for.
+  # the hex the rest of the cache uses, with the entry filename it stands for.
   defp entry_row(pid, key_hash) do
     case :ets.lookup(:sys.get_state(pid).entries, Base.decode16!(key_hash, case: :lower)) do
-      [{_key, size, cost, body_sha256}] ->
+      [{_key, size, cost, body_sha256, meta}] ->
         sha = Base.encode16(body_sha256, case: :lower)
-        {key_hash, size, cost, FileSystem.Store.body_filename(key_hash, sha, size, cost)}
+        {key_hash, size, cost, Store.entry_filename(key_hash, sha, size, cost, meta)}
 
       [] ->
         nil
     end
   end
 
+  defp descriptor(pid, seed) do
+    {_hash, _size, _cost, filename} = entry_row(pid, hash(seed))
+    Store.descriptor(filename)
+  end
+
   defp stored_bytes(pid), do: :sys.get_state(pid).stored_bytes
+
+  defp entry_count(pid), do: Admission.usage(pid, 1_000).entries
 
   defp hash(seed), do: :crypto.hash(:sha256, seed) |> Base.encode16(case: :lower)
 
   defp hex_hash(seed), do: seed <> String.duplicate("0", 64 - byte_size(seed))
 
-  defp persisted_descriptor(root, seed) do
-    hash = hash(seed)
-    put_disk_entry(root, hash, String.duplicate("x", 100))
-    {:ok, paths} = FileSystem.paths_from_hash(hash, root: root)
-    {:ok, descriptor, _mtime} = FileSystem.read_descriptor(paths.meta_path)
-    descriptor
-  end
+  defp persisted_descriptor(root, seed),
+    do: put_disk_entry(root, hash(seed), String.duplicate("x", 100))
 
   # Leaves an entry on disk that no Admission tracks, as an earlier run would:
   # it's written through a cache on a staging root and copied into place.
+  # Returns the entry's descriptor.
   defp put_disk_entry(root, hash, body, cost_us \\ 0) do
     cache_key = %Key{
       hash: hash,
@@ -713,12 +807,15 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
     paths = Caches.write!([root: staging], cache_key, metadata, body)
     dir = Path.join(root, Path.relative_to(paths.dir, staging))
     File.mkdir_p!(dir)
-    File.cp_r!(paths.dir, dir)
+    [filename] = Store.entry_filenames(paths.dir, hash)
+    File.cp!(Path.join(paths.dir, filename), Path.join(dir, filename))
     File.rm_rf!(staging)
+    Store.descriptor(filename)
   end
 
   # Small sketches, aging every 10 sightings per counter, so tests reach aging
-  # and admission decisions quickly.
+  # and admission decisions quickly. No entry limit unless a test sets
+  # `bytes_per_inode`, since the caps here hold a few small entries.
   defp base_opts(overrides) do
     sketch_width = overrides[:sketch_width] || 256
 
@@ -730,7 +827,8 @@ defmodule ImagePipe.Cache.FileSystem.AdmissionTest do
         sketch_width: sketch_width,
         aging_sample_size: sketch_width * 10,
         doorkeeper_cardinality: overrides[:doorkeeper_cardinality] || 1024,
-        doorkeeper_fpr: overrides[:doorkeeper_fpr] || 0.01
+        doorkeeper_fpr: overrides[:doorkeeper_fpr] || 0.01,
+        bytes_per_inode: overrides[:bytes_per_inode] || 0
       ],
       overrides[:registry]
     )

@@ -4,8 +4,8 @@ defmodule ImagePipe.API.InfoWireTest do
   import Plug.Conn
   import Plug.Test
 
-  alias ImagePipe.Cache.FileSystem
   alias ImagePipe.SourceTest.RootHTTPAdapter
+  alias ImagePipe.Test.CacheEntries
   alias ImagePipe.Test.CacheObserver
   alias ImagePipe.Test.Caches
   alias Vix.Vips.Image, as: VipsImage
@@ -374,8 +374,7 @@ defmodule ImagePipe.API.InfoWireTest do
     assert_received :origin_fetch
     _ = CacheObserver.lookup_hashes()
 
-    {:ok, %{meta_path: meta_path}} = FileSystem.paths_from_hash(hash, opts[:cache])
-    File.write!(meta_path, "not cache metadata")
+    CacheEntries.corrupt_metadata!(CacheEntries.file!(opts[:cache], hash))
     response = request("output=info", config)
 
     assert response.status == 200

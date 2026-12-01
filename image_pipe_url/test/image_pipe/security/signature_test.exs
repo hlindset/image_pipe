@@ -7,7 +7,13 @@ defmodule ImagePipe.Security.SignatureTest do
   @key_a "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
   @key_b "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100"
 
-  defp config(keys), do: ImagePipe.URL.config(keys: keys).options
+  defp config(keys, options \\ []),
+    do: ImagePipe.URL.config([keys: keys] ++ options).options
+
+  defp mac(signed_path, bytes) do
+    key = Base.decode16!(@key_a, case: :mixed)
+    :hmac |> :crypto.mac(:sha256, key, signed_path) |> binary_part(0, bytes)
+  end
 
   describe "verify/3 — no keys configured" do
     test "no sig segment → {:ok, nil} (legitimately unsigned)" do
@@ -118,20 +124,25 @@ defmodule ImagePipe.Security.SignatureTest do
 
     test "a signature whose last character sets the unused trailing bits is rejected" do
       signed_path = "/w=800/src/x"
-      sig = Signature.sign(signed_path, config([@key_a]))
       alphabet = ~c"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-      {prefix, <<last>>} = String.split_at(sig, 42)
-      index = Enum.find_index(alphabet, &(&1 == last))
-      group = Enum.slice(alphabet, div(index, 4) * 4, 4)
 
-      for char <- group, char != last do
-        variant = prefix <> <<char>>
+      # Byte counts that aren't a multiple of 3 leave unused bits in the last
+      # character.
+      for bytes <- 16..32, rem(bytes, 3) != 0 do
+        sig = Base.url_encode64(mac(signed_path, bytes), padding: false)
+        {prefix, <<last>>} = String.split_at(sig, byte_size(sig) - 1)
+        index = Enum.find_index(alphabet, &(&1 == last))
+        group = Enum.slice(alphabet, div(index, 4) * 4, 4)
 
-        assert Base.url_decode64!(variant, padding: false) ==
-                 Base.url_decode64!(sig, padding: false)
+        for char <- group, char != last do
+          variant = prefix <> <<char>>
 
-        assert Signature.verify(variant, signed_path, config([@key_a])) ==
-                 {:error, :invalid_signature}
+          assert Base.url_decode64!(variant, padding: false) ==
+                   Base.url_decode64!(sig, padding: false)
+
+          assert Signature.verify(variant, signed_path, config([@key_a], signature_bytes: 16)) ==
+                   {:error, :invalid_signature}
+        end
       end
     end
 
@@ -140,6 +151,53 @@ defmodule ImagePipe.Security.SignatureTest do
 
       assert byte_size(sig) == 43
       refute String.contains?(sig, "=")
+    end
+  end
+
+  describe "signature_bytes" do
+    test "sign/2 truncates the MAC to signature_bytes" do
+      signed_path = "/w=800/src/x"
+      sig = Signature.sign(signed_path, config([@key_a], signature_bytes: 16))
+
+      assert byte_size(sig) == 22
+      assert Base.url_decode64!(sig, padding: false) == mac(signed_path, 16)
+      assert Signature.verify(sig, signed_path, config([@key_a], signature_bytes: 16)) == {:ok, 0}
+    end
+
+    test "verification accepts any length from signature_bytes up to 32 bytes" do
+      signed_path = "/w=800/src/x"
+
+      for bytes <- 16..32 do
+        sig = Base.url_encode64(mac(signed_path, bytes), padding: false)
+
+        assert Signature.verify(sig, signed_path, config([@key_a], signature_bytes: 16)) ==
+                 {:ok, 0}
+      end
+    end
+
+    test "verification rejects a signature shorter than signature_bytes" do
+      signed_path = "/w=800/src/x"
+      sig = Signature.sign(signed_path, config([@key_a], signature_bytes: 16))
+
+      assert Signature.verify(sig, signed_path, config([@key_a], signature_bytes: 24)) ==
+               {:error, :invalid_signature}
+
+      assert Signature.verify(sig, signed_path, config([@key_a])) ==
+               {:error, :invalid_signature}
+    end
+
+    test "a wrong MAC prefix is rejected at a shorter length" do
+      signed_path = "/w=800/src/x"
+      sig = Signature.sign("/w=801/src/x", config([@key_a], signature_bytes: 16))
+
+      assert Signature.verify(sig, signed_path, config([@key_a], signature_bytes: 16)) ==
+               {:error, :invalid_signature}
+    end
+
+    test "values outside 16..32 are rejected" do
+      for bytes <- [15, 33] do
+        assert_raise ArgumentError, fn -> config([@key_a], signature_bytes: bytes) end
+      end
     end
   end
 

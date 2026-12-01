@@ -7,8 +7,10 @@ defmodule ImagePipe.CacheTest do
   alias ImagePipe.Cache.Entry
   alias ImagePipe.Cache.FileSystem
   alias ImagePipe.Cache.FileSystem.Policy
+  alias ImagePipe.Cache.FileSystem.Store
   alias ImagePipe.Cache.Key
   alias ImagePipe.Output.Resolved
+  alias ImagePipe.Test.CacheEntries
   alias ImagePipe.Test.Caches
 
   setup do
@@ -128,8 +130,9 @@ defmodule ImagePipe.CacheTest do
     |> Cache.commit_sink(opts)
 
     Caches.await_writes(opts)
-    {:ok, %{meta_path: meta_path}} = FileSystem.paths(cache_key(), Keyword.fetch!(opts, :cache))
-    assert {:ok, %{cost_us: 42_000}, _mtime} = FileSystem.read_descriptor(meta_path)
+    path = CacheEntries.file!(Keyword.fetch!(opts, :cache), cache_key().hash)
+    assert {:ok, %{cost_us: 42_000}} = Store.parse_filename(Path.basename(path))
+    assert {"abc", %{cost_us: 42_000}} = CacheEntries.read!(path)
   end
 
   test "a stored entry carries the resolved output's content type and cacheable headers", %{

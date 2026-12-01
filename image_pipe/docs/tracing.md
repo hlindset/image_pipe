@@ -42,9 +42,10 @@ or deleting files a crash left behind, forms its own traces. A
 one-shot event, such as `[:output, :clamp]`, becomes an event on the span that
 is current when it fires.
 
-Evictions aren't traced.
-[`[:cache, :eviction, :stop]`](telemetry-events.md#cache-eviction-stop)
-reports their counts and bytes to telemetry handlers.
+Evictions aren't traced, and neither is a cache lowering its size cap.
+[`[:cache, :eviction, :stop]`](telemetry-events.md#cache-eviction-stop) and
+[`[:cache, :cap, :lowered]`](telemetry-events.md#cache-cap-lowered) report
+them to telemetry handlers.
 
 A span's parent is the span that was current when it started. ImagePipe
 carries the request's context into the other processes that serve it: the

@@ -420,11 +420,14 @@ defmodule CostCalibration do
     case Keyword.get(output, :terminal) do
       nil ->
         with {:ok, paths} <- ImagePipe.Cache.FileSystem.paths_from_hash(key, root: cache_root),
-             {:ok, binary} <- File.read(paths.meta_path) do
-          debug = :erlang.binary_to_term(binary).debug
+             [filename | _] <- ImagePipe.Cache.FileSystem.Store.entry_filenames(paths.dir, key),
+             {:ok, %{debug: debug}} <-
+               ImagePipe.Cache.FileSystem.read_metadata(Path.join(paths.dir, filename)) do
           label = "#{source} #{debug.output_width}×#{debug.output_height}"
           {:ok, Cost.features(debug, resolved(output)), label}
         else
+          [] -> {:error, {:missing_entry, :enoent}}
+          :miss -> {:error, {:missing_entry, :enoent}}
           {:error, reason} -> {:error, {:missing_entry, reason}}
         end
 

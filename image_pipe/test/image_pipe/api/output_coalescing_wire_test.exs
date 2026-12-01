@@ -3,10 +3,10 @@ defmodule ImagePipe.API.OutputCoalescingWireTest do
 
   import Plug.Test
 
-  alias ImagePipe.Cache.FileSystem
   alias ImagePipe.Execution
   alias ImagePipe.Execution.{Inputs, Output}
   alias ImagePipe.ProcessingPool
+  alias ImagePipe.Test.CacheEntries
   alias ImagePipe.Test.CacheObserver
   alias ImagePipe.Test.Caches
   alias ImagePipe.Test.ProcessingSource
@@ -138,8 +138,7 @@ defmodule ImagePipe.API.OutputCoalescingWireTest do
       handler,
       context.options[:telemetry_prefix] ++ [:cache, :write, :stop],
       fn _event, _measurements, %{cache_key: hash}, root ->
-        {:ok, %{meta_path: meta_path}} = FileSystem.paths_from_hash(hash, root: root)
-        File.rm!(meta_path)
+        File.rm!(CacheEntries.file!([root: root], hash))
       end,
       root
     )
@@ -289,6 +288,42 @@ defmodule ImagePipe.API.OutputCoalescingWireTest do
 
     send(leader.pid, :complete)
     Task.await(leader, @generation_timeout)
+  end
+
+  test "a transient request waits for a normal request's image and reads the stored copy",
+       context do
+    leader = async(context, fn -> request(context.mount, "format=jpeg") end)
+    assert_receive {:fetch, ["blocked"], worker}
+    follower = async(context, fn -> request(context.mount, "format=jpeg/transient") end)
+    assert_receive {:coordination, %{pool: :output, result: :waiting}}
+
+    send(worker, :continue)
+    original = Task.await(leader, @generation_timeout)
+    assert Task.await(follower, @generation_timeout).resp_body == original.resp_body
+    assert_receive {:cache_put, _hash, _body}, @generation_timeout
+    refute_received {:fetch, ["blocked"], _}
+  end
+
+  test "a normal request doesn't wait on a transient one, and its own image is stored",
+       context do
+    pool = start_supervised!({ProcessingPool, max_concurrency: 2}, id: :wide_pool)
+    options = context.options |> Keyword.put(:processing_pool, pool) |> CacheObserver.observe()
+    mount = Caches.plug(options)
+
+    transient = async(context, fn -> request(mount, "format=jpeg/transient") end)
+    assert_receive {:fetch, ["blocked"], first}
+    normal = async(context, fn -> request(mount, "format=jpeg") end)
+    assert_receive {:fetch, ["blocked"], second}
+    refute_received {:coordination, %{pool: :output, result: :waiting}}
+
+    send(first, :continue)
+    assert Task.await(transient, @generation_timeout).status == 200
+    Caches.await_writes(options)
+    refute_received {:cache_put, _hash, _body}
+
+    send(second, :continue)
+    assert Task.await(normal, @generation_timeout).status == 200
+    assert_receive {:cache_put, _hash, _body}, @generation_timeout
   end
 
   test "a failed leader does not impose its safety limits on followers", context do

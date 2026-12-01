@@ -42,7 +42,7 @@ defmodule ImagePipe.InstanceTest do
 
   defp stored_bodies(root) do
     Caches.await_writes(cache: [root: root])
-    Path.wildcard(Path.join(root, "**/*.body"))
+    Path.wildcard(Path.join(root, "**/*.entry"))
   end
 
   defp flush_lookups do

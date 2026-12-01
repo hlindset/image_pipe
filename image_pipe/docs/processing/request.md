@@ -1,9 +1,9 @@
 # Request controls
 
 These options set the download file name, pick a page or frame of the
-original, bust cached copies, limit how long a URL works, lower a request's
-priority, and ask for debug headers. Each one applies once to the whole
-request, wherever it appears in the URL.
+original, bust cached copies, keep a response out of the cache, limit how
+long a URL works, lower a request's priority, and ask for debug headers. Each
+one applies once to the whole request, wherever it appears in the URL.
 
 ## Downloads
 
@@ -134,6 +134,46 @@ validators.
 ```elixir
 ImagePipe.URL.new(cachebuster: "release-2")
 |> ImagePipe.URL.group(resize: [width: 800])
+```
+
+<!-- tabs-close -->
+
+### transient
+
+A [boolean](../requesting-images.md#booleans): `transient` or `transient=false`.
+Default: `false`.
+
+`transient` keeps the server from storing the processed image in its cache.
+Use it for a response that is requested once, such as a placeholder your
+application saves in its own database.
+
+- A copy the cache already has is still served. When that copy is stale,
+  the cache
+  [refreshes it](../caching-and-freshness.md#stale-while-revalidate) and
+  stores the new copy.
+- `transient` doesn't change the stored image or its `ETag`. Transient and
+  normal requests share cached copies, and browsers and CDNs cache the
+  response as usual.
+- A transient request waits for a normal request that is making the same
+  image, and is served the copy that request stores. Otherwise it makes the
+  image itself, and no other request waits for it.
+
+`transient=false` turns off a `transient` set by a
+[preset](../requesting-images.md#named-presets).
+
+<!-- tabs-open -->
+
+### URL
+
+```text
+/output=blurhash/transient/src/photos/beach.jpg
+```
+
+### Elixir
+
+```elixir
+ImagePipe.URL.new(transient: true)
+|> ImagePipe.URL.output(terminal: :blurhash)
 ```
 
 <!-- tabs-close -->

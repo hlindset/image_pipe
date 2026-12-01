@@ -25,6 +25,7 @@ defmodule ImagePipe.API.SerializerTest do
         filename: "photo",
         cachebuster: "v2",
         priority: :low,
+        transient: true,
         expires: 123,
         debug: true
       ),

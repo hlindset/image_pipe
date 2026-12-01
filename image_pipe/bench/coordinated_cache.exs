@@ -156,7 +156,7 @@ defmodule CoordinatedCacheBench do
 
   defp stored_bytes(root),
     do:
-      Path.wildcard(Path.join(root, "**/*.body"))
+      Path.wildcard(Path.join(root, "*/*.entry"))
       |> Enum.reduce(0, fn path, n -> n + File.stat!(path).size end)
 
   defp sample_rss(peak) do

@@ -6,11 +6,13 @@ defmodule ImagePipe.Cache.FileSystemConcurrentCommitTest do
   alias ImagePipe.Cache.FileSystem.Policy
   alias ImagePipe.Cache.FileSystem.Store
   alias ImagePipe.Cache.Key
+  alias ImagePipe.Test.CacheEntries
+  alias ImagePipe.Test.Caches
 
   setup do
     root = Path.join(System.tmp_dir!(), "cache_commit_#{System.unique_integer([:positive])}")
     on_exit(fn -> File.rm_rf!(root) end)
-    opts = [root: root, max_size_bytes: 4 * Policy.charged_bytes(100)]
+    opts = [root: root, max_size_bytes: 4 * Policy.charged_bytes(100), bytes_per_inode: 0]
     prefix = [:"cache_concurrent_#{System.unique_integer([:positive])}"]
 
     start_supervised!(FileSystem.child_spec(opts ++ [telemetry_prefix: prefix]))
@@ -55,9 +57,9 @@ defmodule ImagePipe.Cache.FileSystemConcurrentCommitTest do
     end
 
     assert {:hit, %{body: "original"}} = FileSystem.get(key, opts)
-    assert :sys.get_state(admission).stored_bytes == Policy.charged_bytes(8)
-    assert [body_path] = Path.wildcard(Path.join(root, "**/*.body"))
-    assert File.read!(body_path) == "original"
+    assert [path] = CacheEntries.files(root)
+    assert {"original", _metadata} = CacheEntries.read!(path)
+    assert :sys.get_state(admission).stored_bytes == charged(path)
   end
 
   test "parallel replacements keep disk bodies and accounting consistent", ctx do
@@ -82,16 +84,18 @@ defmodule ImagePipe.Cache.FileSystemConcurrentCommitTest do
       assert byte_size(body) == 100
     end
 
-    bodies = Path.wildcard(Path.join(ctx.root, "**/*.body"))
-    assert length(bodies) == 4
-    assert Enum.sum(Enum.map(bodies, &File.stat!(&1).size)) == 400
-    assert :sys.get_state(ctx.admission).stored_bytes == 4 * Policy.charged_bytes(100)
+    files = CacheEntries.files(ctx.root)
+    assert length(files) == 4
+    assert Enum.sum(Enum.map(files, &byte_size(elem(CacheEntries.read!(&1), 0)))) == 400
+
+    assert :sys.get_state(ctx.admission).stored_bytes ==
+             files |> Enum.map(&charged/1) |> Enum.sum()
   end
 
   test "a read racing eviction does not restore deleted entry accounting", ctx do
     # Either entry fits under the cap, but not both.
-    a_size = 4 * 4096
-    b_size = 5 * 4096
+    a_size = 2 * 4096
+    b_size = 3 * 4096
     assert :ok = put_entry(ctx.key, String.duplicate("a", a_size), ctx.opts)
     other = %Key{hash: String.duplicate("b", 64), data: []}
     # A first sighting of the other key loses the gate. Once another request
@@ -134,22 +138,31 @@ defmodule ImagePipe.Cache.FileSystemConcurrentCommitTest do
     end
 
     assert Task.await(writer) == :ok
-    assert :sys.get_state(ctx.admission).stored_bytes == Policy.charged_bytes(b_size)
+
+    assert :sys.get_state(ctx.admission).stored_bytes ==
+             charged(CacheEntries.file!(ctx.opts, other.hash))
+
     assert FileSystem.get(ctx.key, ctx.opts) == :miss
     assert {:hit, _} = FileSystem.get(other, ctx.opts)
   end
 
   test "failed publication leaves admission accounting unchanged", ctx do
     assert :ok = put_entry(ctx.key, "original", ctx.opts)
+    original = CacheEntries.file!(ctx.opts, ctx.key.hash)
     body = "replacement"
-    sha = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
-    body_filename = Store.body_filename(ctx.key.hash, sha, byte_size(body), 0)
-    body_path = Path.join([ctx.root, "aa", "aa", body_filename])
-    File.mkdir!(body_path)
+    metadata = metadata(~U[2026-04-29 10:15:00Z])
 
-    assert {:error, _} = put_entry(ctx.key, body, ctx.opts)
+    # The same write, into another cache, names the file this one would
+    # publish: its metadata, with a fixed time, encodes the same.
+    staging = ctx.root <> "_staging"
+    on_exit(fn -> File.rm_rf!(staging) end)
+    paths = Caches.write!([root: staging], ctx.key, metadata, body)
+    [filename] = Store.entry_filenames(paths.dir, ctx.key.hash)
+    File.mkdir!(Path.join([ctx.root, "aa", filename]))
+
+    assert {:error, _} = put_entry(ctx.key, body, ctx.opts, metadata)
     assert {:hit, %{body: "original"}} = FileSystem.get(ctx.key, ctx.opts)
-    assert :sys.get_state(ctx.admission).stored_bytes == Policy.charged_bytes(8)
+    assert :sys.get_state(ctx.admission).stored_bytes == charged(original)
   end
 
   test "a commit that times out while queued is still published", ctx do
@@ -180,15 +193,19 @@ defmodule ImagePipe.Cache.FileSystemConcurrentCommitTest do
                      1000
 
       assert {:error, :admission_timeout} = Task.await(task)
-      assert File.exists?(prepared.temp_body_path)
-      assert File.exists?(prepared.temp_meta_path)
+      assert File.exists?(prepared.temp_path)
     after
       :telemetry.detach(handler)
       :sys.resume(admission)
     end
 
-    assert :sys.get_state(admission).stored_bytes == Policy.charged_bytes(11)
+    _ = :sys.get_state(admission)
+
     assert {:hit, %{body: "replacement"}} = FileSystem.get(ctx.key, ctx.opts)
+
+    assert :sys.get_state(admission).stored_bytes ==
+             charged(CacheEntries.file!(ctx.opts, ctx.key.hash))
+
     assert Path.wildcard(Path.join(ctx.root, "**/*.tmp"), match_dot: true) == []
   end
 
@@ -240,23 +257,23 @@ defmodule ImagePipe.Cache.FileSystemConcurrentCommitTest do
     end)
   end
 
-  defp put_entry(key, body, opts) do
-    with {:ok, sink} <- written_sink(key, body, opts) do
+  defp put_entry(key, body, opts, metadata \\ metadata(DateTime.utc_now())) do
+    with {:ok, sink} <- FileSystem.open_sink(key, metadata, opts),
+         {:ok, sink} <- FileSystem.write_chunk(sink, body, opts) do
       FileSystem.commit_sink(sink, opts)
     end
   end
 
-  defp written_sink(key, body, opts) do
-    metadata = %Entry.Metadata{
+  defp metadata(created_at) do
+    %Entry.Metadata{
       content_type: "image/png",
       headers: [],
-      created_at: DateTime.utc_now(),
+      created_at: created_at,
       output_format: :png,
       representation: {:image, :png}
     }
-
-    with {:ok, sink} <- FileSystem.open_sink(key, metadata, opts) do
-      FileSystem.write_chunk(sink, body, opts)
-    end
   end
+
+  # The bytes the entry file at `path` counts against the cap.
+  defp charged(path), do: Policy.charged_bytes(File.stat!(path).size)
 end

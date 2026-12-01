@@ -142,6 +142,7 @@
     { label: "Download info", options: "output=info/filename=source-info/attachment" },
     { label: "Cachebuster", options: "w=800/cb=v2/debug" },
     { label: "Low priority", options: "output=lqip-css/priority=low" },
+    { label: "Transient", options: "w=100/output=blurhash/transient/debug" },
   ];
 
   function applyExample(example: Example) {

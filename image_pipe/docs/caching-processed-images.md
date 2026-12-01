@@ -13,6 +13,13 @@ with `max_size_bytes`, below the free space on that disk. ImagePipe creates
 the directory if it is missing, and evicts the images least worth keeping
 to stay under the cap (see [size limit](cache.md#size-limit)).
 
+The cache also limits how many images it keeps, so that their files don't
+use up the disk's inodes. The limit assumes ext4's default of one inode per
+16 KiB on disks from 512 MiB to 4 TiB. If the directory is on XFS, btrfs,
+ZFS, or APFS, set the cache's `bytes_per_inode`
+(`output.bytes_per_inode` under the server's `[cache]`) to `0`. For other ext4 disks, see
+[inodes](cache.md#inodes).
+
 <!-- tabs-open -->
 
 ### Plug

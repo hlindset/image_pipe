@@ -136,6 +136,7 @@ defmodule ImagePipe.API.CanonicalPropertyTest do
         "filename=Card_v2.small-1",
         "attachment",
         "cb=deploy_42",
+        "transient",
         "expires=1999999999",
         "debug"
       ]

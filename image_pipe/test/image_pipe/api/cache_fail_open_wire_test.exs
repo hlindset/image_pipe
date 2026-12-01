@@ -4,8 +4,8 @@ defmodule ImagePipe.API.CacheFailOpenWireTest do
   import Plug.Conn
   import Plug.Test
 
-  alias ImagePipe.Cache.FileSystem
   alias ImagePipe.SourceTest.RootHTTPAdapter
+  alias ImagePipe.Test.CacheEntries
   alias ImagePipe.Test.CacheObserver
   alias ImagePipe.Test.Caches
 
@@ -55,18 +55,13 @@ defmodule ImagePipe.API.CacheFailOpenWireTest do
       assert_received {:cache_put, hash, _body}
       CacheObserver.lookup_hashes()
 
-      {:ok, %{meta_path: meta_path}} =
-        FileSystem.paths_from_hash(hash, Keyword.fetch!(cached_opts, :cache))
-
-      metadata = meta_path |> File.read!() |> :erlang.binary_to_term()
-
-      corrupt = %{
-        metadata
-        | content_type: unquote(content_type),
-          representation: unquote(Macro.escape(representation))
-      }
-
-      File.write!(meta_path, :erlang.term_to_binary(corrupt))
+      CacheEntries.update_metadata!(Keyword.fetch!(cached_opts, :cache), hash, fn metadata ->
+        %{
+          metadata
+          | content_type: unquote(content_type),
+            representation: unquote(Macro.escape(representation))
+        }
+      end)
 
       response = ImagePipe.Plug.call(conn(:get, path), config)
       Caches.await_writes(cached_opts)

@@ -31,7 +31,7 @@ defmodule ImagePipe.Cache.FileReadTest do
 
   test "a truncated body is rejected before delivery", %{root: root} do
     key = put(root, "image")
-    [body] = Path.wildcard(Path.join(root, "**/*.body"))
+    [body] = Path.wildcard(Path.join(root, "**/*.entry"))
     File.write!(body, "imag")
 
     assert {:miss, ^key, {:cache_read, _}} =

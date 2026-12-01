@@ -6,7 +6,6 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
   alias ImagePipe.Cache.FileSystem
   alias ImagePipe.Cache.FileSystem.Admission
   alias ImagePipe.Cache.FileSystem.Policy
-  alias ImagePipe.Cache.FileSystem.Store
   alias ImagePipe.Cache.Key
   alias ImagePipe.Test.Caches
 
@@ -31,7 +30,7 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
       batches = batches(pid, [])
       assert Enum.all?(batches, &(&1 <= limit))
       assert Enum.sum(batches) == count - cap_entries
-      assert length(Path.wildcard(Path.join(root, "**/*.body"))) == cap_entries
+      assert length(Path.wildcard(Path.join(root, "**/*.entry"))) == cap_entries
       assert stored_bytes(pid) == cap_entries * Policy.charged_bytes(4)
     end
   end
@@ -81,7 +80,7 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
 
   test "the startup sweep ends before the scan reconciles", ctx do
     Enum.each(1..3, &seed_entry(key(&1), "body", ctx.root))
-    orphan = orphan_body(ctx.root)
+    orphan = stale_temp(ctx.root)
     gate = attach_batches(ctx.prefix, self(), true)
     attach_sweep(ctx.prefix, self())
     pid = start_cache(opts(ctx.root, ctx.prefix, Policy.charged_bytes(4)), 1)
@@ -96,6 +95,104 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
       assert :ok = Admission.await_scan(pid)
     after
       close_gate(ctx.prefix, gate, pid)
+    end
+  end
+
+  describe "out of space" do
+    setup ctx do
+      Enum.each(1..10, &seed_entry(key(&1), "body", ctx.root))
+      attach_batches(ctx.prefix, self(), false)
+      :ok
+    end
+
+    test "lowers the cap a tenth below the stored bytes and evicts to it", ctx do
+      pid = start_cache(opts(ctx.root, ctx.prefix, 1_000_000), 64)
+      assert :ok = Admission.await_scan(pid)
+      event = ctx.prefix ++ [:cache, :cap, :lowered]
+      parent = self()
+      handler = {__MODULE__, :cap, ctx.prefix}
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          event,
+          fn _, measurements, meta, _ ->
+            send(parent, {:cap_lowered, measurements, meta})
+          end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      Admission.out_of_space(pid)
+
+      stored = 10 * Policy.charged_bytes(4)
+
+      assert_receive {:cap_lowered,
+                      %{
+                        max_bytes: max_bytes,
+                        previous_max_bytes: 1_000_000,
+                        stored_bytes: ^stored
+                      }, %{pool: :output}}
+
+      assert max_bytes == 9 * Policy.charged_bytes(4)
+      assert_receive {:out_of_space_eviction, ^pid, 1}
+      assert %{bytes: bytes, max_bytes: max_bytes} = Admission.usage(pid, 1_000)
+      assert max_bytes == 9 * Policy.charged_bytes(4)
+      assert bytes == max_bytes
+      assert length(Path.wildcard(Path.join(ctx.root, "**/*.entry"))) == 9
+    end
+
+    test "lowers the entry limit a tenth below the stored entries", ctx do
+      opts = Keyword.put(opts(ctx.root, ctx.prefix, 1_000_000), :bytes_per_inode, 16_384)
+      pid = start_cache(opts, 64)
+      assert :ok = Admission.await_scan(pid)
+      assert %{max_entries: 61} = Admission.usage(pid, 1_000)
+
+      Admission.out_of_space(pid)
+
+      assert_receive {:out_of_space_eviction, ^pid, 1}
+      assert %{entries: 9, max_entries: 9} = Admission.usage(pid, 1_000)
+    end
+
+    test "leaves a cache without an entry limit without one", ctx do
+      pid = start_cache(opts(ctx.root, ctx.prefix, 1_000_000), 64)
+      assert :ok = Admission.await_scan(pid)
+
+      Admission.out_of_space(pid)
+
+      assert_receive {:out_of_space_eviction, ^pid, 1}
+      assert %{max_entries: nil} = Admission.usage(pid, 1_000)
+    end
+
+    test "lowers the cap again only after the cooldown", ctx do
+      opts = opts(ctx.root, ctx.prefix, 1_000_000) ++ [out_of_space_cooldown_ms: 60_000]
+      pid = start_cache(opts, 64)
+      assert :ok = Admission.await_scan(pid)
+
+      Admission.out_of_space(pid)
+      assert_receive {:out_of_space_eviction, ^pid, 1}
+      Admission.out_of_space(pid)
+      _ = :sys.get_state(pid)
+      _ = :sys.get_state(pid)
+
+      assert %{max_bytes: max_bytes} = Admission.usage(pid, 1_000)
+      assert max_bytes == 9 * Policy.charged_bytes(4)
+      refute_received {:out_of_space_eviction, ^pid, _count}
+    end
+
+    test "lowers the cap at each report once the cooldown is over", ctx do
+      opts = opts(ctx.root, ctx.prefix, 1_000_000) ++ [out_of_space_cooldown_ms: 0]
+      pid = start_cache(opts, 64)
+      assert :ok = Admission.await_scan(pid)
+
+      Admission.out_of_space(pid)
+      assert_receive {:out_of_space_eviction, ^pid, 1}
+      Admission.out_of_space(pid)
+      assert_receive {:out_of_space_eviction, ^pid, 1}
+
+      assert %{bytes: bytes} = Admission.usage(pid, 1_000)
+      assert bytes == 8 * Policy.charged_bytes(4)
     end
   end
 
@@ -121,6 +218,9 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
 
           _, %{count: count}, %{trigger: :admission}, _ ->
             send(parent, {:admission_eviction, self(), count})
+
+          _, %{count: count}, %{trigger: :out_of_space}, _ ->
+            send(parent, {:out_of_space_eviction, self(), count})
         end,
         nil
       )
@@ -148,16 +248,14 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
     on_exit(fn -> :telemetry.detach(handler) end)
   end
 
-  defp orphan_body(root) do
+  # A temp file a writer that died left behind, past the sweep's grace period.
+  defp stale_temp(root) do
     {:ok, paths} = FileSystem.paths(key(:orphan), root: root)
     File.mkdir_p!(paths.dir)
-
-    orphan =
-      Path.join(paths.dir, Store.body_filename(paths.hash, String.duplicate("a", 64), 6, 0))
-
-    File.write!(orphan, "orphan")
-    File.touch!(orphan, System.os_time(:second) - 7200)
-    orphan
+    temp = Path.join(paths.dir, ".#{paths.hash}.Ab_c-dE.tmp")
+    File.write!(temp, "orphan")
+    File.touch!(temp, System.os_time(:second) - 7200)
+    temp
   end
 
   defp detach_batches(prefix), do: :telemetry.detach({__MODULE__, prefix})
@@ -177,8 +275,9 @@ defmodule ImagePipe.Cache.FileSystem.ReconciliationTest do
     pid
   end
 
+  # No entry limit, since the caps here hold a few small entries.
   defp opts(root, prefix, cap),
-    do: [root: root, telemetry_prefix: prefix, max_size_bytes: cap]
+    do: [root: root, telemetry_prefix: prefix, max_size_bytes: cap, bytes_per_inode: 0]
 
   defp key(index),
     do: %Key{hash: Base.encode16(:crypto.hash(:sha256, "key-#{index}"), case: :lower), data: []}

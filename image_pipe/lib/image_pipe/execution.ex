@@ -348,6 +348,9 @@ defmodule ImagePipe.Execution do
       end)
   end
 
+  # A transient request reads the cache, and leaves its own output out of it.
+  defp stored?(context), do: not context.request.transient? and storable?(context)
+
   defp source_storable?(nil, source),
     do:
       source.internal_cache == :enabled and
@@ -436,6 +439,11 @@ defmodule ImagePipe.Execution do
   defp join_flight(%{request: %{priority: :low}} = context, cache, key),
     do: Cache.OutputWork.follow(cache, key, context.config)
 
+  # A flight's waiters read the entry its leader stores. A transient request
+  # stores none, so it waits on another request's flight but never leads one.
+  defp join_flight(%{request: %{transient?: true}} = context, cache, key),
+    do: Cache.OutputWork.follow(cache, key, context.config)
+
   defp join_flight(context, cache, key),
     do: Cache.OutputWork.join(cache, key, context.config)
 
@@ -496,7 +504,7 @@ defmodule ImagePipe.Execution do
   defp generate_uncoalesced(context, lease, store?) do
     with {:ok, watermark_inputs} <- watermark_inputs(context) do
       session = [output_lease: lease]
-      key = if store? and storable?(context), do: context.representation.cache_key
+      key = if store? and stored?(context), do: context.representation.cache_key
       generate(context, watermark_inputs, session, key)
     end
   end
@@ -674,8 +682,12 @@ defmodule ImagePipe.Execution do
   defp refresh_result({:ok, _}), do: :ok
   defp refresh_result({:error, _} = error), do: Telemetry.request_result(error)
 
+  # A refresh replaces an image the cache already stores, so it stores its
+  # result whether or not the request that started it is transient.
   defp refresh_current(context) do
-    with {:ok, current} <- acquire(%{context | stale?: false}, context.acquisition.record) do
+    context = %{context | stale?: false, request: %{context.request | transient?: false}}
+
+    with {:ok, current} <- acquire(context, context.acquisition.record) do
       try do
         # The request that started the refresh already counted its lookup.
         with {:ok, output} <- open_current(current, &Cache.recheck_entry/2) do

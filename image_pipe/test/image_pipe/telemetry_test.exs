@@ -4,9 +4,9 @@ defmodule ImagePipe.TelemetryTest do
   import ExUnit.CaptureLog
   import Plug.Test
 
-  alias ImagePipe.Cache.FileSystem
   alias ImagePipe.Source
   alias ImagePipe.Source.Response, as: SourceResponse
+  alias ImagePipe.Test.CacheEntries
   alias ImagePipe.Test.Caches
   alias Vix.Vips.Image, as: VipsImage
 
@@ -511,10 +511,7 @@ defmodule ImagePipe.TelemetryTest do
         metadata.cache_key
       end)
 
-    {:ok, %{meta_path: meta_path}} =
-      FileSystem.paths_from_hash(hash, root: tmp_dir)
-
-    File.write!(meta_path, "not cache metadata")
+    CacheEntries.corrupt_metadata!(CacheEntries.file!([root: tmp_dir], hash))
 
     log = capture_log(fn -> assert request.().status == 200 end)
     assert log =~ "cache read error"

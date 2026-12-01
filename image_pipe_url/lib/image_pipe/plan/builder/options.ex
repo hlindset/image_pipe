@@ -72,6 +72,13 @@ defmodule ImagePipe.Plan.Builder.Options do
         [`priority`](#{@docs}/request.html#priority).
         """
       ],
+      transient: [
+        type: :boolean,
+        doc: """
+        Keeps the server from storing the response in its cache. The URL
+        option is [`transient`](#{@docs}/request.html#transient).
+        """
+      ],
       expires: [
         type: :pos_integer,
         doc: """

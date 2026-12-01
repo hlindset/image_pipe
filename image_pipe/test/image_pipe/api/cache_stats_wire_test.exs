@@ -6,6 +6,7 @@ defmodule ImagePipe.API.CacheStatsWireTest do
   alias ImagePipe.Cache.FileSystem.Admission
   alias ImagePipe.Cache.FileSystem.Owner
   alias ImagePipe.Cache.FileSystem.Store
+  alias ImagePipe.Test.CacheEntries
   alias ImagePipe.Test.Caches
 
   setup context do
@@ -47,7 +48,9 @@ defmodule ImagePipe.API.CacheStatsWireTest do
             ]
           ]
         ],
-        cache: [root: Path.join(root, "output"), max_size_bytes: 50_000_000]
+        cache:
+          [root: Path.join(root, "output"), max_size_bytes: 50_000_000] ++
+            Map.get(context, :cache, [])
       )
 
     await_scan(opts[:cache])
@@ -68,6 +71,7 @@ defmodule ImagePipe.API.CacheStatsWireTest do
              read_errors: 0,
              write_errors: 0,
              max_bytes: 50_000_000,
+             max_entries: 3051,
              counting?: false,
              available: true,
              remembered_entries: 1,
@@ -77,6 +81,11 @@ defmodule ImagePipe.API.CacheStatsWireTest do
     assert output.entries >= 2
     assert output.bytes > 0
     assert originals == %{entries: 1, max_entries: 10_000}
+  end
+
+  @tag cache: [bytes_per_inode: 0]
+  test "reports no entry limit for a cache without one", %{opts: opts} do
+    assert %{output: %{max_entries: nil}} = ImagePipe.cache_stats(Caches.instance(opts))
   end
 
   @tag cache_control: "public, max-age=0, stale-while-revalidate=60"
@@ -106,8 +115,8 @@ defmodule ImagePipe.API.CacheStatsWireTest do
   test "counts an entry it can't read as a read error and a miss", %{opts: opts} do
     assert get("/w=12/format=png/src/https://origin.test/a.png", opts) == 200
 
-    for meta <- Path.wildcard(Path.join(opts[:cache][:root], "**/*.meta")),
-        do: File.write!(meta, "not metadata")
+    for path <- CacheEntries.files(opts[:cache][:root]),
+        do: CacheEntries.corrupt_metadata!(path)
 
     assert get("/w=12/format=png/src/https://origin.test/a.png", opts) == 200
 

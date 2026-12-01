@@ -469,6 +469,12 @@ defmodule ImagePipe.API.OptionSpec do
         value: &__MODULE__.parse_priority/1
       },
       %__MODULE__{
+        key: "transient",
+        name: :transient,
+        scope: :request,
+        value: :flag
+      },
+      %__MODULE__{
         key: "debug",
         name: :debug,
         scope: :request,
