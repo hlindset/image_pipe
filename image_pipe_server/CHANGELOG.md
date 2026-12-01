@@ -5,8 +5,23 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-02
+
 ### Added
 
+- `[url] signature_bytes` sets the shortest signature the server accepts,
+  from 16 to 32 bytes (default 32). Signatures of any length from the
+  setting up to 32 bytes verify, so lowering it keeps existing URLs
+  working. See
+  [Shorten signatures](https://github.com/hlindset/image_pipe/blob/v0.8.0/image_pipe/docs/signing-urls.md#shorten-signatures).
+- The new
+  [`transient`](https://github.com/hlindset/image_pipe/blob/v0.8.0/image_pipe/docs/processing/request.md#transient)
+  request option keeps the server from storing the processed image in its
+  cache. A copy the cache already has is still served, and the option
+  doesn't change the `ETag`.
+- `/stats` reports `max_entries`, the most entries the cache keeps, and
+  `/metrics` reports it as `image_pipe_cache_max_entries`. It is `null`, and
+  left out of `/metrics`, when `[cache] output.bytes_per_inode` is `0`.
 - `/stats` reports `disk_inodes_free` and `disk_inodes_total`, the free and
   total inodes of the filesystem that holds the cache's `root`, and
   `/metrics` reports them as `image_pipe_cache_disk_inodes_free` and
@@ -15,12 +30,55 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   total, such as btrfs.
   See [cache stats](docs/server-deployment.md#cache-stats).
 
+### Changed
+
+- **Breaking:** The `image_pipe.cache.sweep` trace span has a `replaced`
+  attribute, entry files that a newer file for the same entry replaced,
+  instead of `bodies`. Dashboards and alerts that read `bodies` must read
+  `replaced`. `unreadable` now counts each unreadable entry once.
+- Uses `image_pipe`
+  [0.8.0](https://github.com/hlindset/image_pipe/blob/v0.8.0/image_pipe/CHANGELOG.md).
+- The output cache stores each entry as one file, one directory below
+  `root`, instead of a `.meta` and a `.body` file two levels down. An entry
+  takes one inode instead of two, and the cache uses 256 directories instead
+  of up to 65,536. Entries stored by 0.7.0 and earlier miss after the
+  upgrade, and the cache's startup scan deletes them, so the cache starts
+  empty. Before downgrading, empty the cache's `root`, or the earlier
+  version never counts the new entries against `max_size_bytes`.
+- The output cache counts each entry's body and metadata together, rounded
+  up to whole 4 KiB blocks, against `max_size_bytes`. An entry whose
+  metadata fits in 4 KiB counts up to 4 KiB less than before.
+- The output cache keeps at most one entry for each 16 KiB of
+  `max_size_bytes`, about 61,000 in a 1 GB cache, so that its files don't
+  use up the disk's inodes, and evicts the entries least worth keeping to
+  store a new one past that. The limit is reached only when the entries
+  average less than 16 KiB of disk each. The new
+  `[cache] output.bytes_per_inode` sets the 16 KiB. Set it to `0` when
+  `output.root` is on XFS, btrfs, or ZFS, which create inodes as they need
+  them. See
+  [`[cache]`](docs/server-configuration.md#cache).
+
+### Fixed
+
+- Sharpening an image with transparency no longer shifts the alpha of its
+  translucent pixels, or their color in flat areas. A uniform image at
+  alpha 64 came back one level lower in alpha and up to three levels higher
+  in color.
+- An output cache whose disk filled before the cache reached
+  `max_size_bytes`, for example when the disk ran out of inodes, failed
+  every write with `enospc` and evicted nothing. A write that finds the disk
+  full now lowers the cap to a tenth below the stored bytes, and the entry
+  limit to a tenth below the stored entries, and the cache evicts to them.
+  The server logs a warning each time it lowers them, and `/stats` shows
+  the lowered `max_bytes` and `max_entries` until restart.
+
 ### Security
 
-- The images include `plug` 1.20.4, which fixes
-  [EEF-CVE-2026-120287](https://osv.dev/EEF-CVE-2026-120287). The server
-  never parses request bodies, so earlier images weren't exposed to it, but
-  vulnerability scanners report it in `plug` 1.20.3.
+- The server uses `plug` 1.20.4, which fixes unbounded memory use when
+  parsing multipart request bodies
+  ([EEF-CVE-2026-120287](https://osv.dev/EEF-CVE-2026-120287)). The server
+  never parses request bodies, so earlier versions weren't exposed, but
+  vulnerability scanners flag `plug` 1.20.3.
 
 ## [0.7.0] - 2026-11-12
 
@@ -1175,7 +1233,8 @@ First release of the standalone ImagePipe server.
 - Choose a base image or a vision image with bundled face and object detection
   models.
 
-[Unreleased]: https://github.com/hlindset/image_pipe/compare/image_pipe_server-v0.7.0...HEAD
+[Unreleased]: https://github.com/hlindset/image_pipe/compare/image_pipe_server-v0.8.0...HEAD
+[0.8.0]: https://github.com/hlindset/image_pipe/compare/image_pipe_server-v0.7.0...image_pipe_server-v0.8.0
 [0.7.0]: https://github.com/hlindset/image_pipe/compare/image_pipe_server-v0.6.0...image_pipe_server-v0.7.0
 [0.6.0]: https://github.com/hlindset/image_pipe/compare/image_pipe_server-v0.5.0...image_pipe_server-v0.6.0
 [0.5.0]: https://github.com/hlindset/image_pipe/compare/image_pipe_server-v0.4.0...image_pipe_server-v0.5.0

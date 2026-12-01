@@ -5,6 +5,8 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-02
+
 ### Added
 
 - The response to a request with the new
@@ -25,8 +27,9 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **Breaking:** Requires `image` 0.75 or later and `color` 1.0. An app that
-  also depends on `image` or `color` must allow those versions.
+- **Breaking:** Requires `image` 0.75 instead of 0.72, and `color` 1.0
+  instead of 0.13. An app that also depends on `image` or `color` must allow
+  `~> 0.75` and `~> 1.0`.
 - **Breaking:** The stop metadata of the
   [`[:cache, :sweep]`](docs/telemetry-events.md#cache-sweep) event counts
   `:replaced`, entry files that a newer file for the same entry replaced,
@@ -1561,7 +1564,8 @@ First release of ImagePipe, with image processing powered by
   delivery, request safety limits, and processing concurrency. Observe requests
   through telemetry, logging, and tracing.
 
-[Unreleased]: https://github.com/hlindset/image_pipe/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/hlindset/image_pipe/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/hlindset/image_pipe/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/hlindset/image_pipe/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/hlindset/image_pipe/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/hlindset/image_pipe/compare/v0.4.0...v0.5.0
