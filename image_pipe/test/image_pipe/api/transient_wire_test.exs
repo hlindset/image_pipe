@@ -151,5 +151,7 @@ defmodule ImagePipe.API.TransientWireTest do
     |> Path.wildcard(match_dot: true)
   end
 
-  defp headers(conn), do: Enum.sort(conn.resp_headers)
+  # `age` counts the seconds since the original was fetched, so it can
+  # differ between requests a second apart.
+  defp headers(conn), do: conn.resp_headers |> List.keydelete("age", 0) |> Enum.sort()
 end
