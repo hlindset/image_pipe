@@ -65,7 +65,7 @@ defmodule ImagePipeURL.MixProject do
   defp deps do
     [
       {:nimble_options, "~> 1.1"},
-      {:color, "~> 0.13"},
+      {:color, "~> 1.0"},
       {:boundary, "~> 0.10", runtime: false},
       {:stream_data, "~> 1.0", only: [:test, :dev]},
       {:phoenix_live_view, "~> 1.2", only: :test},

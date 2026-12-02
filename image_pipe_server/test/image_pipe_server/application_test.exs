@@ -569,7 +569,7 @@ defmodule ImagePipeServer.ApplicationTest do
           capture_log(fn ->
             {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false])
             :ok = :gen_tcp.send(socket, "GET / HTTP/1.1\r\nAuthorization Bearer s3cr3t\r\n\r\n")
-            assert {:ok, "HTTP/1.0 400" <> _rest} = :gen_tcp.recv(socket, 0, 2_000)
+            assert {:ok, "HTTP/1.1 400" <> _rest} = :gen_tcp.recv(socket, 0, 2_000)
             assert {:error, :closed} = :gen_tcp.recv(socket, 0, 2_000)
           end)
 

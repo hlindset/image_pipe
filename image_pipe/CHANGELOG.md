@@ -25,6 +25,8 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** Requires `image` 0.75 or later and `color` 1.0. An app that
+  also depends on `image` or `color` must allow those versions.
 - **Breaking:** The stop metadata of the
   [`[:cache, :sweep]`](docs/telemetry-events.md#cache-sweep) event counts
   `:replaced`, entry files that a newer file for the same entry replaced,

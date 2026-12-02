@@ -15,6 +15,13 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   total, such as btrfs.
   See [cache stats](docs/server-deployment.md#cache-stats).
 
+### Security
+
+- The images include `plug` 1.20.4, which fixes
+  [EEF-CVE-2026-120287](https://osv.dev/EEF-CVE-2026-120287). The server
+  never parses request bodies, so earlier images weren't exposed to it, but
+  vulnerability scanners report it in `plug` 1.20.3.
+
 ## [0.7.0] - 2026-11-12
 
 ### Added

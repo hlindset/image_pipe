@@ -14,6 +14,11 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of 43. Verification accepts any length from `signature_bytes` up to 32
   bytes, so URLs signed before lowering it keep working.
 
+### Changed
+
+- **Breaking:** Requires `color` 1.0 instead of 0.13. An app that also
+  depends on `color` must allow `~> 1.0`.
+
 ## [0.7.0] - 2026-11-12
 
 ### Fixed

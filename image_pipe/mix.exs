@@ -235,7 +235,7 @@ defmodule ImagePipe.MixProject do
       {:opentelemetry_api, "~> 1.5", optional: true},
       {:opentelemetry, "~> 1.7", only: :test},
       {:nimble_options, "~> 1.1"},
-      {:image, "~> 0.72"},
+      {:image, "~> 0.75"},
       {:ssimulacra2, "~> 0.1.0"},
       {:vix, "~> 0.42"},
       {:req, "~> 0.8.0-rc.0"},

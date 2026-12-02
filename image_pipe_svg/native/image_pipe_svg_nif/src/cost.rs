@@ -107,7 +107,7 @@ impl Walk {
         let layer = self.area(
             group
                 .layer_bounding_box()
-                .transform(ts)
+                .and_then(|r| r.transform(ts))
                 .map(|r| r.to_rect()),
         );
         self.alloc(layer, |walk| {
@@ -186,7 +186,7 @@ impl Walk {
         if path.stroke().is_some() {
             self.work += STROKED_CURVE_PER_PX * curve_length(path.data(), ts);
         }
-        self.work += PER_NODE + self.area(path.bounding_box().transform(ts));
+        self.work += PER_NODE + self.area(path.bounding_box().and_then(|r| r.transform(ts)));
         let paints = [
             path.fill().map(|f| f.paint()),
             path.stroke().map(|s| s.paint()),
