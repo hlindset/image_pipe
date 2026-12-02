@@ -12,9 +12,11 @@
 +sbwtdcpu none
 +sbwtdio none
 ## libvips recurses through an image's whole lazy graph when it renders or
-## frees it. Vix renders on dirty I/O schedulers and frees on dirty CPU
-## schedulers. ImagePipe bounds that depth, and 8 MB stacks (default 320 KB)
-## leave room for anything it misses.
+## frees it. Vix renders to memory on dirty I/O schedulers and frees on dirty
+## CPU schedulers. ImagePipe bounds that depth, and 8 MB stacks (default
+## 320 KB) leave room for anything it misses. Streamed saves render on Vix's
+## own threads, which get glibc's default thread stack: the stack limit, 8 MB
+## unless the container changes it.
 +sssdcpu 1024
 +sssdio 1024
 ## The VM allocates its process table for the process limit at startup: about
