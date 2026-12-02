@@ -5,6 +5,8 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-02
+
 ### Added
 
 - The `transient` request option (`transient: true` in the builder) tells the
@@ -193,7 +195,8 @@ First release of the ImagePipe URL builder.
 - Generate URLs in applications that use an external image service, without
   libvips, NIFs, or image processing dependencies.
 
-[Unreleased]: https://github.com/hlindset/image_pipe/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/hlindset/image_pipe/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/hlindset/image_pipe/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/hlindset/image_pipe/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/hlindset/image_pipe/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/hlindset/image_pipe/compare/v0.4.0...v0.5.0

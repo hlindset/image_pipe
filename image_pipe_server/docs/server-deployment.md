@@ -8,8 +8,8 @@ file and environment variables. The
 
 There are two variants:
 
-- `ghcr.io/hlindset/image_pipe_server:0.6`, without content-aware detection.
-- `ghcr.io/hlindset/image_pipe_server:0.6-vision`, which adds face and object
+- `ghcr.io/hlindset/image_pipe_server:0.8`, without content-aware detection.
+- `ghcr.io/hlindset/image_pipe_server:0.8-vision`, which adds face and object
   detection with the models baked into the image, so detection works without
   network access at runtime.
 
@@ -44,7 +44,7 @@ Mount the configuration file at `/etc/image_pipe/config.toml` (or name
 another path with `IPS_CONFIG`), mount your images, and give caches a volume:
 
 ```bash
-docker run --read-only --tmpfs /tmp -p 8080:8080 -v ./config.toml:/etc/image_pipe/config.toml:ro -v ./images:/data/images:ro -v image-cache:/var/cache/image_pipe ghcr.io/hlindset/image_pipe_server:0.6
+docker run --read-only --tmpfs /tmp -p 8080:8080 -v ./config.toml:/etc/image_pipe/config.toml:ro -v ./images:/data/images:ro -v image-cache:/var/cache/image_pipe ghcr.io/hlindset/image_pipe_server:0.8
 ```
 
 - On a platform that can't mount files, pass the file's contents in
@@ -72,7 +72,7 @@ With Docker Compose:
 ```yaml
 services:
   images:
-    image: ghcr.io/hlindset/image_pipe_server:0.6
+    image: ghcr.io/hlindset/image_pipe_server:0.8
     read_only: true
     tmpfs:
       - /tmp
@@ -212,7 +212,7 @@ spec:
     runAsUser: 10001
   containers:
     - name: images
-      image: ghcr.io/hlindset/image_pipe_server:0.6
+      image: ghcr.io/hlindset/image_pipe_server:0.8
       ports:
         - containerPort: 8080
         - containerPort: 8081
@@ -621,7 +621,7 @@ configured by the standard `OTEL_*` variables. Export is off until an OTLP
 endpoint or an exporter is set:
 
 ```bash
-docker run -e OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318 -e OTEL_SERVICE_NAME=images ghcr.io/hlindset/image_pipe_server:0.6
+docker run -e OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318 -e OTEL_SERVICE_NAME=images ghcr.io/hlindset/image_pipe_server:0.8
 ```
 
 - `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` turns
