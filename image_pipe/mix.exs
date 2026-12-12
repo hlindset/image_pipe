@@ -237,7 +237,7 @@ defmodule ImagePipe.MixProject do
       {:nimble_options, "~> 1.1"},
       {:image, "~> 0.75"},
       {:ssimulacra2, "~> 0.1.0"},
-      {:vix, "~> 0.42"},
+      {:vix, "~> 0.44"},
       {:req, "~> 0.8.0-rc.0"},
       {:stream_data, "~> 1.0", only: [:test, :dev]},
       {:boundary, "~> 0.10", runtime: false},

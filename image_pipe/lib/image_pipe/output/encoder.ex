@@ -109,8 +109,8 @@ defmodule ImagePipe.Output.Encoder do
 
   # The encode reads the source, and a failure doesn't say whether the source
   # or the encoder failed, so `ImagePipe.Processing` classifies it. The
-  # stream runs its encoder in a process linked to this one, so ending this
-  # process still stops the encode.
+  # stream's reader is linked to this process, and the encode stops when the
+  # reader exits, so ending this process still stops the encode.
   defp drain(stream, mime_type) do
     {:ok, Enum.to_list(stream), mime_type, nil}
   rescue
