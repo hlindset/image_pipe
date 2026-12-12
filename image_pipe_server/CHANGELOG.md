@@ -5,6 +5,16 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- The server uses `hpax` 1.1.1, which fixes three problems in HTTP/2 header
+  compression
+  ([EEF-CVE-2026-129527](https://osv.dev/EEF-CVE-2026-129527),
+  [EEF-CVE-2026-139970](https://osv.dev/EEF-CVE-2026-139970),
+  [EEF-CVE-2026-144493](https://osv.dev/EEF-CVE-2026-144493)). The server
+  uses only HTTP/1, with clients and with origins, so earlier versions
+  weren't exposed, but vulnerability scanners flag `hpax` 1.1.0.
+
 ## [0.8.0] - 2026-12-02
 
 ### Added
