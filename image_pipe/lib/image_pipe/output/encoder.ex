@@ -684,13 +684,25 @@ defmodule ImagePipe.Output.Encoder do
       exif = kept_exif(image)
 
       for field <- keep,
-          value = Map.get(exif, field),
-          value not in [nil, ""],
+          value = exif_text(Map.get(exif, field)),
+          value != "",
           do: {:set, Image.Exif.field(field), :gchararray, value}
     else
       []
     end
   end
+
+  # A header string is UTF-8 that ends at its first NUL, and EXIF text is
+  # whatever bytes the camera or editor wrote. Text that isn't UTF-8 is read
+  # as Latin-1, which gives every byte a character, and a tag stored as
+  # anything but text has nothing to keep.
+  defp exif_text(value) when is_binary(value) do
+    [text | _after_nul] = :binary.split(value, <<0>>)
+    text = if String.valid?(text), do: text, else: :unicode.characters_to_binary(text, :latin1)
+    String.trim(text)
+  end
+
+  defp exif_text(_not_text), do: ""
 
   # Kept EXIF needs a ColorSpace, which libvips writes as Uncalibrated when
   # the field is missing. Color finalization set it for the result when the
@@ -698,18 +710,23 @@ defmodule ImagePipe.Output.Encoder do
   defp kept_color_space(_image, _icc, []), do: []
 
   defp kept_color_space(image, icc, _kept) do
-    case {header_value(image, "exif-ifd2-ColorSpace"), icc} do
+    case {color_space(image), icc} do
       {nil, nil} -> [{:set, "exif-ifd2-ColorSpace", :gchararray, "1"}]
       {nil, _icc} -> []
-      {value, _icc} -> [{:set, "exif-ifd2-ColorSpace", :gchararray, leading_number(value)}]
+      {number, _icc} -> [{:set, "exif-ifd2-ColorSpace", :gchararray, number}]
     end
   end
 
   # libvips reports EXIF fields as text that starts with the value, such as
-  # "1 (sRGB, Short, 1 components, 2 bytes)".
-  defp leading_number(value) do
-    {number, _rest} = Integer.parse(value)
-    Integer.to_string(number)
+  # "1 (sRGB, Short, 1 components, 2 bytes)". A ColorSpace stored as
+  # anything but a number has no value to carry over.
+  defp color_space(image) do
+    with value when is_binary(value) <- header_value(image, "exif-ifd2-ColorSpace"),
+         {number, _rest} <- Integer.parse(value) do
+      Integer.to_string(number)
+    else
+      _absent_or_not_a_number -> nil
+    end
   end
 
   # Workaround for `image` 0.72.0: `Image.exif/1` parses the whole EXIF
