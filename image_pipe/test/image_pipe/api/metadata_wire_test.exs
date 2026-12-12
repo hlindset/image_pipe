@@ -41,6 +41,130 @@ defmodule ImagePipe.API.MetadataWireTest do
     assert_metadata(response("format=webp", config), :strip)
   end
 
+  describe "malformed EXIF text" do
+    @formats ["jpeg", "webp", "png", "avif"]
+
+    test "a Latin-1 copyright is kept as text beside a valid artist" do
+      config = mount(body: latin1_jpeg(copyright: "# 2024 ACME"))
+
+      for format <- @formats,
+          options <- ["format=#{format}", "format=#{format}/meta=copyright"] do
+        image = delivered(response("w=50/#{options}", config), format)
+        assert_text(image, "exif-ifd0-Copyright", "2024 ACME", options)
+        assert "ImagePipe Artist" <> _ = header(image, "exif-ifd0-Artist"), options
+        assert header(image, "exif-ifd0-ImageDescription") == nil, options
+      end
+    end
+
+    test "a Latin-1 artist is kept as text beside a valid copyright" do
+      config = mount(body: latin1_jpeg(artist: "# Jane Doe"))
+
+      for format <- @formats do
+        image = delivered(response("format=#{format}", config), format)
+        assert "(c) ACME" <> _ = header(image, "exif-ifd0-Copyright"), format
+        assert_text(image, "exif-ifd0-Artist", "Jane Doe", format)
+      end
+    end
+
+    test "a Latin-1 copyright and artist are both kept as text" do
+      config = mount(body: latin1_jpeg(copyright: "# 2024 ACME", artist: "# Jane Doe"))
+
+      for format <- @formats do
+        image = delivered(response("format=#{format}", config), format)
+        assert_text(image, "exif-ifd0-Copyright", "2024 ACME", format)
+        assert_text(image, "exif-ifd0-Artist", "Jane Doe", format)
+      end
+    end
+
+    test "a UTF-8 copyright and artist are kept" do
+      body =
+        metadata_jpeg(%{
+          "exif-ifd0-Copyright" => "## 2024 ACME",
+          "exif-ifd0-Artist" => "## Jane Doe"
+        })
+        |> patch("## 2024 ACME", "© 2024 ACME")
+        |> patch("## Jane Doe", "© Jane Doe")
+
+      for format <- @formats do
+        image = delivered(response("format=#{format}", mount(body: body)), format)
+        assert_text(image, "exif-ifd0-Copyright", "2024 ACME", format)
+        assert_text(image, "exif-ifd0-Artist", "Jane Doe", format)
+      end
+    end
+
+    test "strip and keep deliver a source with a Latin-1 copyright" do
+      config = mount(body: latin1_jpeg(copyright: "# 2024 ACME", artist: "# Jane Doe"))
+
+      for format <- @formats do
+        stripped = delivered(response("format=#{format}/meta=strip", config), format)
+        assert header(stripped, "exif-ifd0-Copyright") == nil, format
+        assert header(stripped, "exif-ifd0-Artist") == nil, format
+
+        kept = delivered(response("format=#{format}/meta=keep", config), format)
+        assert_text(kept, "exif-ifd0-Copyright", "2024 ACME", format)
+        assert "A test image" <> _ = header(kept, "exif-ifd0-ImageDescription"), format
+      end
+    end
+
+    test "a copyright stored as a number is dropped and the artist kept" do
+      # IFD0 Artist "Jan" and Copyright stored as SHORT 2024.
+      tiff =
+        "II" <>
+          <<42::little-16, 8::little-32, 2::little-16, 0x013B::little-16, 2::little-16,
+            4::little-32, "Jan", 0, 0x8298::little-16, 3::little-16, 1::little-32,
+            2024::little-16, 0::16, 0::little-32>>
+
+      config = mount(body: exif_jpeg(tiff))
+
+      for format <- @formats do
+        image = delivered(response("format=#{format}", config), format)
+        assert header(image, "exif-ifd0-Copyright") == nil, format
+        assert "Jan" <> _ = header(image, "exif-ifd0-Artist"), format
+      end
+    end
+
+    test "a copyright with an embedded NUL keeps the text before it" do
+      body =
+        metadata_jpeg(%{"exif-ifd0-Copyright" => "Photo#Editor"})
+        |> patch("Photo#Editor", "Photo\0Editor")
+
+      for format <- @formats do
+        image = delivered(response("format=#{format}", mount(body: body)), format)
+        assert "Photo" <> _ = copyright = header(image, "exif-ifd0-Copyright"), format
+        refute copyright =~ "Editor", format
+        assert "ImagePipe Artist" <> _ = header(image, "exif-ifd0-Artist"), format
+      end
+    end
+
+    test "a ColorSpace stored as text doesn't stop a kept artist" do
+      # IFD0 Artist "Jan" and an Exif IFD whose ColorSpace is ASCII "sRG".
+      tiff =
+        "II" <>
+          <<42::little-16, 8::little-32, 2::little-16, 0x013B::little-16, 2::little-16,
+            4::little-32, "Jan", 0, 0x8769::little-16, 4::little-16, 1::little-32, 38::little-32,
+            0::little-32, 1::little-16, 0xA001::little-16, 2::little-16, 4::little-32, "sRG", 0,
+            0::little-32>>
+
+      config = mount(body: exif_jpeg(tiff))
+
+      for format <- @formats do
+        image = delivered(response("format=#{format}", config), format)
+        assert "Jan" <> _ = header(image, "exif-ifd0-Artist"), format
+        assert "1 (sRGB" <> _ = header(image, "exif-ifd2-ColorSpace"), format
+      end
+
+      p3 = Image.open!("test/support/image_pipe/test/sources/icc_p3.png", access: :random)
+      profiled = mount(body: exif_jpeg(tiff, p3))
+
+      for format <- @formats do
+        response = response("w=50/format=#{format}/profile=preserve", profiled)
+        image = delivered(response, format)
+        assert "Jan" <> _ = header(image, "exif-ifd0-Artist"), format
+        assert is_binary(header(image, "icc-profile-data")), format
+      end
+    end
+  end
+
   test "an sRGB result without a profile has EXIF ColorSpace sRGB" do
     config = mount(body: wide_gamut_jpeg())
 
@@ -428,6 +552,55 @@ defmodule ImagePipe.API.MetadataWireTest do
       end)
 
     Image.write!(tagged, :memory, suffix: ".jpg", strip_metadata: false)
+  end
+
+  defp delivered(response, format) do
+    assert response.status == 200
+    assert get_resp_header(response, "content-type") == ["image/#{format}"]
+    image = Image.from_binary!(response.resp_body)
+    assert Image.width(image) in [50, 100]
+    assert Image.width(image) == Image.height(image)
+    image
+  end
+
+  # libvips writes EXIF text as ASCII and transliterates the rest, so a
+  # copyright sign comes back as its ASCII form in front of `text`.
+  defp assert_text(image, field, text, message) do
+    value = header(image, field)
+    assert is_binary(value), message
+    assert String.valid?(value), message
+    assert [written, _description] = String.split(value, " (", parts: 2), message
+    assert String.ends_with?(String.trim(written), " " <> text), message
+    assert String.trim(written) != text, message
+  end
+
+  # The EXIF text of a camera that writes Latin-1: each `#` placeholder
+  # becomes a single-byte copyright sign (0xA9), which isn't valid UTF-8.
+  defp latin1_jpeg(fields) do
+    Enum.reduce(fields, metadata_jpeg(exif_fields(fields)), fn {_field, text}, jpeg ->
+      patch(jpeg, text, String.replace(text, "#", <<0xA9>>))
+    end)
+  end
+
+  defp exif_fields(fields) do
+    Map.new(fields, fn
+      {:copyright, text} -> {"exif-ifd0-Copyright", text}
+      {:artist, text} -> {"exif-ifd0-Artist", text}
+    end)
+  end
+
+  defp patch(jpeg, placeholder, replacement) do
+    assert [_before, _after] = :binary.split(jpeg, placeholder, [:global])
+    String.replace(jpeg, placeholder, replacement)
+  end
+
+  defp exif_jpeg(tiff, image \\ Image.new!(100, 100, color: :white)) do
+    {:ok, with_exif} =
+      VipsImage.mutate(image, fn mutable ->
+        VipsMutableImage.set(mutable, "exif-data", :VipsBlob, "Exif\0\0" <> tiff)
+      end)
+
+    Image.write!(with_exif, :memory, suffix: ".jpg", strip_metadata: false)
   end
 
   # IFD0 DateTime stored as SHORT 2024, as some cameras and editors write it.
