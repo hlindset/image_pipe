@@ -12,6 +12,17 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A streamed response no longer holds one of the VM's dirty I/O schedulers
   (10 by default) while it waits for a slow client.
 
+### Fixed
+
+- A source whose EXIF copyright or artist isn't valid UTF-8, such as a
+  copyright sign written as the single Latin-1 byte `0xA9`, no longer fails
+  with a `500` under [`meta=copyright`](docs/processing/output.md#meta),
+  the default. Text that isn't UTF-8 is read as Latin-1. A copyright or
+  artist stored as a number is left out, and the other one is kept.
+- A source whose EXIF `ColorSpace` isn't a number no longer fails with a
+  `500` under `meta=copyright` with
+  [`profile=preserve`](docs/processing/output.md#profile).
+
 ## [0.8.0] - 2026-12-02
 
 ### Added
