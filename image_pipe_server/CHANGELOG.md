@@ -5,6 +5,42 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- The server uses `mint` 1.12.2, which fixes two problems in how it fetches
+  images from origins:
+  - An origin that sent the start of its response a few bytes at a time
+    could keep a CPU core busy for minutes
+    ([EEF-CVE-2026-134902](https://osv.dev/EEF-CVE-2026-134902)).
+  - An origin that repeated the `connection` or `transfer-encoding` header
+    thousands of times could keep a CPU core busy for seconds or longer
+    ([EEF-CVE-2026-144881](https://osv.dev/EEF-CVE-2026-144881)).
+
+  `mint` 1.12.2 also fixes three HTTP/2 problems
+  ([EEF-CVE-2026-140329](https://osv.dev/EEF-CVE-2026-140329),
+  [EEF-CVE-2026-142018](https://osv.dev/EEF-CVE-2026-142018),
+  [EEF-CVE-2026-143856](https://osv.dev/EEF-CVE-2026-143856)) and a
+  certificate check in clients given their own certificate list
+  ([EEF-CVE-2026-144982](https://osv.dev/EEF-CVE-2026-144982)). The server
+  uses HTTP/1 with origins and the system's certificates, so those didn't
+  affect it. Another fix is for slow handling of `content-length` headers
+  with thousands of digits
+  ([EEF-CVE-2026-155482](https://osv.dev/EEF-CVE-2026-155482)). The server
+  drops such a response as soon as its headers arrive, so the effect on
+  earlier versions was negligible.
+- The server uses `plug` 1.21.0, which fixes uploaded files being readable by
+  other users of the machine
+  ([EEF-CVE-2026-155471](https://osv.dev/EEF-CVE-2026-155471)). The server
+  never stores uploads, so earlier versions weren't exposed, but
+  vulnerability scanners flag `plug` 1.20.4.
+- The server uses `hpax` 1.1.1, which fixes three problems in HTTP/2 header
+  compression
+  ([EEF-CVE-2026-129527](https://osv.dev/EEF-CVE-2026-129527),
+  [EEF-CVE-2026-139970](https://osv.dev/EEF-CVE-2026-139970),
+  [EEF-CVE-2026-144493](https://osv.dev/EEF-CVE-2026-144493)). The server
+  uses only HTTP/1, with clients and with origins, so earlier versions
+  weren't exposed, but vulnerability scanners flag `hpax` 1.1.0.
+
 ## [0.8.0] - 2026-12-02
 
 ### Added
