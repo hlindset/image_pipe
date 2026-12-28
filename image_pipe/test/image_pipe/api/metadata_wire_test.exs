@@ -237,12 +237,14 @@ defmodule ImagePipe.API.MetadataWireTest do
   end
 
   test "the implicit copyright policy shares identity and cache while other modes vary" do
-    config = observed_mount()
+    opts = [] |> options() |> CacheObserver.observe()
+    config = Caches.plug(opts)
 
     implicit = response("format=jpeg", config)
     assert implicit.status == 200
     assert_receive :origin_fetch
     assert [implicit_key] = Enum.uniq(CacheObserver.lookup_hashes())
+    Caches.await_writes(opts)
     assert_receive {:cache_put, put_key, _body}
     assert put_key == implicit_key
 
@@ -259,6 +261,7 @@ defmodule ImagePipe.API.MetadataWireTest do
     assert stripped.status == 200
     assert_receive :origin_fetch
     assert [stripped_key] = Enum.uniq(CacheObserver.lookup_hashes())
+    Caches.await_writes(opts)
     assert_receive {:cache_put, stripped_put_key, _body}
     assert stripped_put_key == stripped_key
     refute stripped_key == implicit_key
@@ -269,6 +272,7 @@ defmodule ImagePipe.API.MetadataWireTest do
     assert kept.status == 200
     assert_receive :origin_fetch
     assert [kept_key] = Enum.uniq(CacheObserver.lookup_hashes())
+    Caches.await_writes(opts)
     assert_receive {:cache_put, kept_put_key, _body}
     assert kept_put_key == kept_key
     refute kept_key in [implicit_key, stripped_key]
