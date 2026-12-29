@@ -18,6 +18,10 @@ defmodule ImagePipe.Transform.Detector.ImageVision.Face do
   @model_file "face_detection_yunet_2023mar.onnx"
   @min_score 0.6
 
+  # Raise this when an `image_vision` release finds other faces with the same
+  # model. 2: 0.7 letterboxes and searches overlapping tiles.
+  @search_revision 2
+
   @impl true
   def supported_classes(_opts), do: ["face"]
 
@@ -31,7 +35,12 @@ defmodule ImagePipe.Transform.Detector.ImageVision.Face do
 
   @impl true
   def identity(_opts),
-    do: Model.identity(__MODULE__, available?([]), {@repo, @model_file, @min_score})
+    do:
+      Model.identity(
+        __MODULE__,
+        available?([]),
+        {@repo, @model_file, @min_score, @search_revision}
+      )
 
   @impl true
   def detect(image, opts) do

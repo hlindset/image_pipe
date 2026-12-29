@@ -25,8 +25,11 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `Image.Captioning`, or `Image.ZeroShot`.
 - The bundled detector now finds faces in images more than about twice as wide
   as they are tall, or the reverse, and more small faces in images that aren't
-  close to square. Cached face crops stay as they are until they leave the
-  cache.
+  close to square. It runs the model several times on any image that isn't
+  close to square, so finding faces takes about three times as long as before
+  for a 4:3 photo, four times for a 16:9 one, and up to 25 times for a very
+  long panorama. Cached results that used face detection are made again the
+  next time they're requested, and their ETags change.
 - A streamed response no longer holds one of the VM's dirty I/O schedulers
   (10 by default) while it waits for a slow client.
 
