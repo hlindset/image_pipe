@@ -213,7 +213,8 @@
           onCheckedChange={(checked) =>
             (controlState.unset = checked
               ? [...controlState.unset, key]
-              : controlState.unset.filter((unset) => unset !== key))}
+              : controlState.unset.filter((unset) => unset !== key))
+          }
         >
           <Switch.Thumb class="switch-thumb" />
         </Switch.Root>
@@ -401,7 +402,8 @@
       <label class="field">
         <span>Offset X unit</span>
         <select bind:value={controlState.gravityOffsetXUnit}>
-          <option value="px">px</option><option value="percent">%</option>
+          <option value="px">px</option>
+          <option value="percent">%</option>
         </select>
       </label>
       <RangeNumber
@@ -421,7 +423,8 @@
       <label class="field">
         <span>Offset Y unit</span>
         <select bind:value={controlState.gravityOffsetYUnit}>
-          <option value="px">px</option><option value="percent">%</option>
+          <option value="px">px</option>
+          <option value="percent">%</option>
         </select>
       </label>
     {/if}
@@ -1142,7 +1145,8 @@
     <label class="field">
       <span>Offset X unit</span>
       <select bind:value={controlState.watermarkOffsetXUnit}>
-        <option value="px">px</option><option value="percent">%</option>
+        <option value="px">px</option>
+        <option value="percent">%</option>
       </select>
     </label>
     <RangeNumber
@@ -1157,7 +1161,8 @@
     <label class="field">
       <span>Offset Y unit</span>
       <select bind:value={controlState.watermarkOffsetYUnit}>
-        <option value="px">px</option><option value="percent">%</option>
+        <option value="px">px</option>
+        <option value="percent">%</option>
       </select>
     </label>
     <RangeNumber
@@ -1179,7 +1184,8 @@
       <label class="field">
         <span>Gap X unit</span>
         <select bind:value={controlState.watermarkGapXUnit}>
-          <option value="px">px</option><option value="percent">%</option>
+          <option value="px">px</option>
+          <option value="percent">%</option>
         </select>
       </label>
       <RangeNumber
@@ -1194,7 +1200,8 @@
       <label class="field">
         <span>Gap Y unit</span>
         <select bind:value={controlState.watermarkGapYUnit}>
-          <option value="px">px</option><option value="percent">%</option>
+          <option value="px">px</option>
+          <option value="percent">%</option>
         </select>
       </label>
       <RangeNumber

@@ -472,9 +472,9 @@
 
     <div class="drawer-actions">
       <button class="quiet-button" type="button" onclick={resetSettings}>Reset</button>
-      <button class="copy-button" type="button" onclick={copyUrl} disabled={path === null}
-        >{copyLabel}</button
-      >
+      <button class="copy-button" type="button" onclick={copyUrl} disabled={path === null}>
+        {copyLabel}
+      </button>
       {#if path !== null}
         <a class="open-link" href={path} target="_blank" rel="noreferrer">Open</a>
       {/if}
@@ -554,8 +554,10 @@
             class="copy-button copy-button-secondary"
             type="button"
             onclick={copyUrl}
-            disabled={path === null}>{copyLabel}</button
+            disabled={path === null}
           >
+            {copyLabel}
+          </button>
           {#if path !== null}
             <a class="open-link" href={path} target="_blank" rel="noreferrer">Open</a>
           {/if}
