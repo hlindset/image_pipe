@@ -22,7 +22,7 @@ Add `image_vision` and its ONNX runtime, `ortex`, next to `image_pipe`:
 defp deps do
   [
     {:image_pipe, "~> 0.8.0"},
-    {:image_vision, "~> 0.4"},
+    {:image_vision, "~> 0.7"},
     {:ortex, "~> 0.1"}
   ]
 end

@@ -235,7 +235,7 @@ defmodule ImagePipe.MixProject do
       {:opentelemetry_api, "~> 1.5", optional: true},
       {:opentelemetry, "~> 1.7", only: :test},
       {:nimble_options, "~> 1.1"},
-      {:image, "~> 0.75"},
+      {:image, "~> 1.3"},
       {:ssimulacra2, "~> 0.1.0"},
       {:vix, "~> 0.46"},
       {:req, "~> 0.8.0-rc.0"},
@@ -269,7 +269,7 @@ defmodule ImagePipe.MixProject do
     ml_test_deps =
       if System.get_env("IMAGE_VISION") in ["1", "true"] do
         [
-          {:image_vision, "~> 0.4", only: :test},
+          {:image_vision, "~> 0.7", only: :test},
           {:ortex, "~> 0.1", only: :test}
         ]
       else

@@ -73,7 +73,7 @@ defmodule ImagePipeServer.MixProject do
   # detector: `image_vision` with its ONNX backend `ortex` (a Rust NIF).
   defp vision_deps do
     if System.get_env("IMAGE_VISION") in ["1", "true"],
-      do: [{:image_vision, "~> 0.4"}, {:ortex, "~> 0.1"}],
+      do: [{:image_vision, "~> 0.7"}, {:ortex, "~> 0.1"}],
       else: []
   end
 

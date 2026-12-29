@@ -734,9 +734,9 @@ defmodule ImagePipe.Output.Encoder do
   # can't parse instead of keeping the raw value: an ArgumentError when the
   # parts aren't integers (such as `2024:01:01 02+02:00:00`), and a
   # FunctionClauseError when the tag is stored as a number rather than text.
-  # No upstream fix yet. When it raises, nothing is kept, the copyright and
-  # artist neither: the field values libvips reports can't be written back
-  # reliably.
+  # `image` 1.0 parses such dates without raising. When it raises, nothing is
+  # kept, the copyright and artist neither: the field values libvips reports
+  # can't be written back reliably.
   defp kept_exif(image) do
     case Image.exif(image) do
       {:ok, exif} -> exif

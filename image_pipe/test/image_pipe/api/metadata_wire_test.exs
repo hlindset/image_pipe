@@ -27,14 +27,14 @@ defmodule ImagePipe.API.MetadataWireTest do
     assert_metadata(stripped, :strip)
   end
 
-  test "a malformed EXIF date strips all metadata instead of failing" do
+  test "a malformed EXIF date doesn't cost the copyright and artist" do
     config = mount(body: metadata_jpeg(%{"exif-ifd0-DateTime" => "2024:01:01 02+02:00:00"}))
 
-    assert_metadata(response("format=jpeg/meta=copyright", config), :strip)
+    assert_metadata(response("format=jpeg/meta=copyright", config), :copyright)
     assert_metadata(response("format=avif/meta=strip", config), :strip)
   end
 
-  test "an EXIF date stored as a number strips all metadata instead of failing" do
+  test "an EXIF date stored as a number doesn't fail the request" do
     config = mount(body: numeric_date_jpeg())
 
     assert_metadata(response("format=jpeg/meta=copyright", config), :strip)

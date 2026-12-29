@@ -47,7 +47,7 @@ jobs:
       - name: Toolchain pins match mise.toml
         run: scripts/check-toolchain.sh
       # The deps and PLT caches are keyed by runner image (e.g. ubuntu26): the
-      # deps hold compiled NIFs (ortex, exla), and Dialyzer rejects a PLT
+      # deps hold compiled NIFs (such as ortex), and Dialyzer rejects a PLT
       # written by the Erlang installed on another image.
       - name: Runner image
         id: runner
@@ -70,8 +70,8 @@ jobs:
         run: mise exec -- mix local.hex --force
       - name: Install Rebar
         run: mise exec -- mix local.rebar --force
-      # The fiddle's Rust build tree and unpacked XLA archive stay out: the
-      # compiled ortex and exla in _build are all formatting and Credo need.
+      # The fiddle's Rust build tree stays out: the compiled ortex in _build is
+      # all formatting and Credo need.
       - name: Cache deps and build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -83,7 +83,6 @@ jobs:
             fiddle/deps
             fiddle/_build
             !fiddle/deps/ortex/native/ortex/target
-            !fiddle/deps/exla/cache/xla_extension
           key: lint-mix-${{ steps.runner.outputs.image }}-erlang29.1.1-elixir1.20.4-otp29-${{ hashFiles('image_pipe_url/mix.lock', 'image_pipe/mix.lock', 'fiddle/mix.lock') }}
           restore-keys: |
             lint-mix-${{ steps.runner.outputs.image }}-erlang29.1.1-elixir1.20.4-otp29-
