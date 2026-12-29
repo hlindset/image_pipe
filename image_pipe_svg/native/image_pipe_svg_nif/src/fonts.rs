@@ -1,12 +1,16 @@
+use resvg::usvg::FontdbResolver;
 use resvg::usvg::fontdb::{self, Database};
 
-/// Builds a font database from the host's font files, never from system fonts.
+/// Builds a font resolver over the host's font files, never over system fonts.
 ///
 /// Generic families (`serif`, `sans-serif`, ...) resolve to `fallback`. usvg
 /// falls back to the serif family when a named family is missing, so text in
 /// an unknown family also renders in `fallback`. Without a fallback, the
 /// generic families name nothing, and such text is left out.
-pub fn load(files: Vec<(String, Vec<u8>)>, fallback: Option<String>) -> Result<Database, String> {
+pub fn load(
+    files: Vec<(String, Vec<u8>)>,
+    fallback: Option<String>,
+) -> Result<FontdbResolver, String> {
     let mut db = Database::new();
 
     for (name, data) in files {
@@ -37,5 +41,5 @@ pub fn load(files: Vec<(String, Vec<u8>)>, fallback: Option<String>) -> Result<D
     db.set_cursive_family(family.clone());
     db.set_fantasy_family(family.clone());
     db.set_monospace_family(family);
-    Ok(db)
+    Ok(FontdbResolver::new(move || db))
 }

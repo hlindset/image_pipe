@@ -28,7 +28,7 @@ fuzz_target!(|data: &[u8]| {
         let Some(estimate) = estimated_elements(text, &common::LIMITS) else {
             return;
         };
-        let Ok(tree) = parse(data, common::fonts(), &common::LIMITS) else {
+        let Ok(tree) = parse(data, &*common::FONTS, &common::LIMITS) else {
             return;
         };
         let nodes = count(tree.root());

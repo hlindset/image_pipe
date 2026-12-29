@@ -16,7 +16,9 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 [dependencies]
 libfuzzer-sys = "0.4"
 base64 = "0.23"
-resvg = { version = "=0.50.0", default-features = false, features = ["text", "raster-images"] }
+resvg = { version = "=0.51.0", default-features = false, features = ["fontdb", "raster-images"] }
+# resvg's filter engine, for its buffer plan. It must stay the version resvg uses.
+filtra = "0.1.1"
 imagesize = "0.15"
 
 # Keep this crate out of any workspace above it.

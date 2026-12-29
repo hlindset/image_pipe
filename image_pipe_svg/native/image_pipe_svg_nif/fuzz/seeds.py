@@ -44,6 +44,20 @@ documents = {
                     + '<rect width="8" height="8" filter="url(#f)"/>' * 50),
     "blur": svg('<filter id="b"><feGaussianBlur stdDeviation="10"/></filter>'
                 + '<g filter="url(#b)">' * 20 + RECT + "</g>" * 20),
+    "filter_graph": svg('<filter id="f"><feTurbulence baseFrequency=".1" numOctaves="3" result="n"/>'
+                        '<feDisplacementMap in="SourceGraphic" in2="n" scale="9"/><feMorphology radius="1 3"/>'
+                        '<feConvolveMatrix order="5 3" kernelMatrix="' + "1 " * 15 + '" result="c"/>'
+                        '<feDiffuseLighting><fePointLight x="9" y="9" z="9"/></feDiffuseLighting>'
+                        '<feComposite in2="c" operator="arithmetic" k1="1" k2=".5"/>'
+                        '<feDropShadow dx="3" stdDeviation="2 0" x="4" width="20"/><feTile/>'
+                        '<feMerge><feMergeNode/><feMergeNode in="n"/></feMerge></filter>'
+                        '<rect width="50" height="50" fill="#f00" filter="url(#f)"/>'),
+    "filter_skewed": svg('<filter id="f" x="-3" y="-3" width="7" height="7"><feGaussianBlur stdDeviation="4 9"/>'
+                         '</filter><g transform="skewX(80) rotate(9)"><g filter="url(#f)"><image width="50" height="50" href="'
+                         + data_svg(svg('<g opacity=".5">' + RECT + "</g>")) + '"/></g></g>'),
+    "gif_frame": svg('<image width="8" height="8" href="data:image/gif;base64,'
+                     + base64.b64encode(b"GIF89a\x01\0\x01\0\x80\0\0\xff\0\0\0\0\0!\xfe\x02hi\0"
+                                        b",\0\0\0\0\x2c\x01\xc8\0\0\x02\x01,\0;").decode() + '"/>'),
     "nested_svg": svg('<image id="i" width="8" height="8" href="' + data_svg(svg(RECT * 20)) + '"/>'
                       + '<use href="#i"/>' * 20),
     "tspans": svg("<text>" + "<tspan>ab</tspan>" * 300 + "</text>"),

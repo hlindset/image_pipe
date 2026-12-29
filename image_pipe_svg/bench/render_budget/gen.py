@@ -22,6 +22,19 @@ for s in [1, 10, 50]:
     w(f"blur_s{s}", H + f'<filter id="f" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="{s}"/></filter><rect x="10" y="10" width="80" height="80" fill="red" filter="url(#f)"/></svg>')
 w("blur_x200", H + '<filter id="f"><feGaussianBlur stdDeviation="5"/></filter>' + ''.join(f'<rect x="0" y="0" width="100" height="100" fill="#{i%256:02x}0000" filter="url(#f)"/>' for i in range(200)) + '</svg>')
 w("filter_chain", H + '<filter id="f">' + ''.join('<feGaussianBlur stdDeviation="3"/><feMorphology operator="dilate" radius="3"/>' for _ in range(100)) + '</filter><rect width="100" height="100" fill="red" filter="url(#f)"/></svg>')
+spot = '<feSpotLight x="50" y="50" z="50" limitingConeAngle="40"/>'
+for name, primitive in {
+    "blend": '<feBlend in2="SourceAlpha" mode="soft-light"/>',
+    "convolve": '<feConvolveMatrix order="1 50" kernelMatrix="' + "1 " * 50 + '"/>',
+    "displacement": '<feDisplacementMap in2="SourceGraphic" xChannelSelector="R" scale="20"/>',
+    "gamma": '<feComponentTransfer>' + ''.join(f'<feFunc{c} type="gamma" exponent="2"/>' for c in "RGBA") + '</feComponentTransfer>',
+    "lighting": f'<feSpecularLighting surfaceScale="3" specularExponent="7.3">{spot}</feSpecularLighting>',
+    "morphology": '<feMorphology operator="dilate" radius="3"/>',
+    "shadow": '<feDropShadow stdDeviation="1"/>',
+    "turbulence": '<feTurbulence baseFrequency="0.1" numOctaves="4"/>',
+}.items():
+    w(f"filter_{name}", H + f'<linearGradient id="g" x2="0.07" y2="0.05" spreadMethod="reflect"><stop stop-color="red" stop-opacity="0.2"/><stop offset="1" stop-color="blue"/></linearGradient><filter id="f" x="0" y="0" width="1" height="1">' + primitive * 10 + '</filter><rect width="100" height="100" fill="url(#g)" filter="url(#f)"/></svg>')
+w("filter_tiny", H + '<filter id="f"><feGaussianBlur stdDeviation="9"/><feTurbulence/></filter>' + '<rect width="1" height="1" filter="url(#f)"/>' * 10000 + '</svg>')
 for n in [1000, 5000]:
     w(f"nest_{n}", H + '<g opacity="0.99">' * n + '<rect width="100" height="100"/>' + '</g>' * n + '</svg>')
 for t in [1000, 5000]:
