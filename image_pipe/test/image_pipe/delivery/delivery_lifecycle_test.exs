@@ -117,6 +117,29 @@ defmodule ImagePipe.Delivery.DeliveryLifecycleTest do
 
   # Starts a delivery owned by a separate process, so owner death is testable.
   # `spawn` (not `spawn_link`) keeps the owner's death out of the test process.
+  # The producer encodes ahead of demand, so reaching the second chunk doesn't
+  # show that the caller's `next` has arrived. Wait until the session holds it.
+  defp await_pending_next(producer) do
+    {:links, [coordinator]} = Process.info(producer, :links)
+    await_pending_next(coordinator, System.monotonic_time(:millisecond) + 5_000)
+  end
+
+  defp await_pending_next(coordinator, deadline) do
+    cond do
+      match?(%{pending: {:next, _from}}, :sys.get_state(coordinator)) ->
+        :ok
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        flunk("next never reached the session")
+
+      true ->
+        receive do
+        after
+          1 -> await_pending_next(coordinator, deadline)
+        end
+    end
+  end
+
   defp start_owned_delivery(build_fun) do
     parent = self()
 
@@ -273,6 +296,7 @@ defmodule ImagePipe.Delivery.DeliveryLifecycleTest do
 
       assert_receive {:before_second_chunk, producer}
       producer_ref = Process.monitor(producer)
+      await_pending_next(producer)
 
       send(owner, :stop_owner)
       assert_receive {:DOWN, ^owner_ref, :process, ^owner, :normal}
@@ -298,6 +322,7 @@ defmodule ImagePipe.Delivery.DeliveryLifecycleTest do
 
       assert_receive {:before_second_chunk, producer}
       producer_ref = Process.monitor(producer)
+      await_pending_next(producer)
 
       assert :ok = prepared.cancel.()
       assert_receive {:next_result, {:error, {:session, :cancelled}}}
