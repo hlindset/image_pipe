@@ -15,8 +15,8 @@
 # releases with (@image_pipe_version in mix.exs) from Hex instead of the
 # sibling projects. Release images build this way.
 
-ARG ELIXIR_IMAGE=hexpm/elixir:1.20.4-erlang-29.1.1-debian-trixie-20261005-slim
-ARG RUNTIME_IMAGE=debian:trixie-20261005-slim
+ARG ELIXIR_IMAGE=hexpm/elixir:1.20.5-erlang-29.2.1-debian-trixie-20261218-slim
+ARG RUNTIME_IMAGE=debian:trixie-20261218-slim
 ARG IMAGE_PIPE_LIBS=path
 
 FROM ${ELIXIR_IMAGE} AS toolchain

@@ -42,8 +42,8 @@ jobs:
         # requests labeled full-ci test all three.
         toolchain: >-
           ${{ fromJSON((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
-          && '[{"elixir": "1.18.5-otp-27", "erlang": "27"}, {"elixir": "1.19.6-otp-28", "erlang": "28"}, {"elixir": "1.20.4-otp-29", "erlang": "29.1.1", "lint": true}]'
-          || '[{"elixir": "1.20.4-otp-29", "erlang": "29.1.1", "lint": true}]') }}
+          && '[{"elixir": "1.18.5-otp-27", "erlang": "27"}, {"elixir": "1.19.6-otp-28", "erlang": "28"}, {"elixir": "1.20.5-otp-29", "erlang": "29.2.1", "lint": true}]'
+          || '[{"elixir": "1.20.5-otp-29", "erlang": "29.2.1", "lint": true}]') }}
     env:
       MISE_ERLANG_VERSION: ${{ matrix.toolchain.erlang }}
       MISE_ELIXIR_VERSION: ${{ matrix.toolchain.elixir }}
