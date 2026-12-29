@@ -5,6 +5,15 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** Requires `vix` 0.46 instead of 0.42. An app that also depends
+  on `vix` must allow `~> 0.46`. If the app calls `vix` itself, check the
+  [`vix` changelog](https://hexdocs.pm/vix/changelog.html) for changes that
+  affect it.
+- A streamed response no longer holds one of the VM's dirty I/O schedulers
+  (10 by default) while it waits for a slow client.
+
 ## [0.8.0] - 2026-12-02
 
 ### Added

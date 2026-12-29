@@ -66,7 +66,6 @@ defmodule ImagePipe.Delivery.VixStreamContinuationTest do
          stream: nil,
          suspended: nil,
          target_pipe: nil,
-         target_task: nil,
          exits: []
        }}
     end
@@ -204,26 +203,16 @@ defmodule ImagePipe.Delivery.VixStreamContinuationTest do
     defp attach_target_pipe(nil, state), do: state
 
     defp attach_target_pipe(pid, state) do
-      %{state | target_pipe: pid, target_task: target_task(pid)}
+      %{state | target_pipe: pid}
     end
 
     defp build_helper_snapshot(state) do
       %{
         target_pipe: state.target_pipe,
-        target_task: state.target_task,
         exits: Enum.reverse(state.exits),
         linked_processes: MapSet.to_list(linked_processes()),
         linked_process_diagnostics: linked_process_diagnostics()
       }
-    end
-
-    defp target_task(pid) when is_pid(pid) do
-      case :sys.get_state(pid) do
-        %{task_pid: task_pid} when is_pid(task_pid) -> task_pid
-        _state -> nil
-      end
-    catch
-      :exit, _reason -> nil
     end
 
     defp linked_processes do
@@ -305,13 +294,15 @@ defmodule ImagePipe.Delivery.VixStreamContinuationTest do
   end
 
   @tag :cancel_cleanup
-  @tag :writer_cleanup
-  test "cancel halts the continuation and stops the observed writer task" do
+  @tag :save_cleanup
+  test "cancel halts the continuation and stops the save" do
     image = Image.new!(4_000, 4_000, color: [120, 40, 20], bands: 3)
     pid = start_supervised!({ProofServer, image: image, suffix: ".jpg"})
+    baseline = Vix.Vips.tracked_get_allocs()
 
     assert {:chunk, chunk} = ProofServer.next(pid)
     assert is_binary(chunk)
+    assert_save_running(baseline)
 
     snapshot = ProofServer.helper_snapshot(pid)
 
@@ -322,28 +313,17 @@ defmodule ImagePipe.Delivery.VixStreamContinuationTest do
     assert ProofServer.next(pid) == :done
 
     assert {:down, _reason} = assert_process_down(snapshot.target_pipe)
-
-    writer_cleanup_result =
-      case assert_process_down(snapshot.target_task) do
-        {:alive, writer_pid} ->
-          cleanup_process(writer_pid)
-          {:failed, :writer_alive}
-
-        :not_observed ->
-          {:inconclusive, :writer_not_observed}
-
-        {:down, _reason} ->
-          :passed
-      end
-
-    assert writer_cleanup_result == :passed,
-           "expected observed writer task to exit after cancel, got #{inspect(writer_cleanup_result)}:\n#{linked_process_diagnostics(snapshot)}"
+    assert_save_stopped(baseline)
   end
 
   @tag :producer_cleanup
-  @tag :writer_cleanup
-  test "killing a delivery producer stops the observed target pipe" do
+  @tag :save_cleanup
+  test "killing a delivery producer stops the target pipe and the save" do
     Process.flag(:trap_exit, true)
+    # A first request keeps libvips memory that later requests reuse, so the
+    # baseline is taken after one.
+    :ok = run_producer_to_completion()
+    baseline = Vix.Vips.tracked_get_allocs()
 
     producer = start_producer(producer_build_fun())
     ref = Process.monitor(producer)
@@ -352,6 +332,7 @@ defmodule ImagePipe.Delivery.VixStreamContinuationTest do
              ProducerClient.next(producer)
 
     assert is_binary(first_chunk)
+    assert_save_running(baseline)
 
     snapshot = producer_helper_snapshot(producer)
 
@@ -362,34 +343,56 @@ defmodule ImagePipe.Delivery.VixStreamContinuationTest do
     assert_receive {:DOWN, ^ref, :process, ^producer, :shutdown}
 
     assert {:down, _reason} = assert_process_down(snapshot.target_pipe)
-
-    writer_cleanup_result =
-      case assert_process_down(snapshot.target_task) do
-        {:alive, writer_pid} ->
-          cleanup_process(writer_pid)
-          {:failed, :writer_alive}
-
-        :not_observed ->
-          {:inconclusive, :writer_not_observed}
-
-        {:down, _reason} ->
-          :passed
-      end
-
-    assert writer_cleanup_result == :passed,
-           "expected observed writer task to exit after producer shutdown, got #{inspect(writer_cleanup_result)}:\n#{linked_process_diagnostics(snapshot)}"
+    assert_save_stopped(baseline)
   end
 
-  defp cleanup_process(pid) when is_pid(pid) do
-    ref = Process.monitor(pid)
-    Process.exit(pid, :kill)
+  defp run_producer_to_completion do
+    producer = start_producer(producer_build_fun())
+    ref = Process.monitor(producer)
+    :ok = drain_producer(producer)
+    assert_receive {:DOWN, ^ref, :process, ^producer, _reason}
+    :ok
+  end
 
-    receive do
-      {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
-    after
-      @cleanup_observation_timeout ->
-        Process.demonitor(ref, [:flush])
-        flunk("could not clean up observed writer task: #{inspect(pid)}")
+  defp drain_producer(producer) do
+    case ProducerClient.next(producer) do
+      {:ok, :done} -> :ok
+      {:ok, _chunk} -> drain_producer(producer)
+    end
+  end
+
+  # Vix saves on a native thread that no process represents. While the save
+  # waits for its reader, it holds the region buffers libvips allocates; it
+  # frees them only when it ends. A save left waiting after its reader exited
+  # would keep them, so libvips' tracked allocation count returning to the
+  # count from before the stream started shows that the save stopped.
+  defp assert_save_running(baseline) do
+    assert Vix.Vips.tracked_get_allocs() > baseline,
+           "expected the save to hold libvips buffers while it waits for its reader"
+  end
+
+  defp assert_save_stopped(baseline) do
+    deadline = System.monotonic_time(:millisecond) + @cleanup_observation_timeout
+    await_allocs(baseline, deadline)
+  end
+
+  defp await_allocs(baseline, deadline) do
+    allocs = Vix.Vips.tracked_get_allocs()
+
+    cond do
+      allocs <= baseline ->
+        :ok
+
+      System.monotonic_time(:millisecond) > deadline ->
+        flunk(
+          "the save still holds #{allocs - baseline} libvips allocations after its reader exited"
+        )
+
+      true ->
+        receive do
+        after
+          5 -> await_allocs(baseline, deadline)
+        end
     end
   end
 
@@ -403,7 +406,6 @@ defmodule ImagePipe.Delivery.VixStreamContinuationTest do
 
     %{
       target_pipe: target_pipe,
-      target_task: target_task(target_pipe),
       linked_process_diagnostics: inspect_linked_processes(linked_processes)
     }
   end
@@ -423,17 +425,6 @@ defmodule ImagePipe.Delivery.VixStreamContinuationTest do
       shutdown: 2_000,
       type: :worker
     })
-  end
-
-  defp target_task(nil), do: nil
-
-  defp target_task(pid) when is_pid(pid) do
-    case :sys.get_state(pid) do
-      %{task_pid: task_pid} when is_pid(task_pid) -> task_pid
-      _state -> nil
-    end
-  catch
-    :exit, _reason -> nil
   end
 
   defp process_module(pid) when is_pid(pid) do
