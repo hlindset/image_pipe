@@ -37,7 +37,7 @@ defmodule ImagePipe.Transform.Operation.Rotate do
   # transparent once the image has alpha. Bicubic keeps edges slightly crisper
   # than libvips' default bilinear.
   #
-  # Workaround for `image` 0.72.0: `Image.rotate/3` casts the unpremultiplied
+  # Workaround for `image` 1.3.0: `Image.rotate/3` casts the unpremultiplied
   # float result back to the band format, which truncates, so a semi-transparent
   # [200, 120, 37, 100] comes back as [200, 119, 37, 100]. This runs the same
   # premultiplied affine through the helper, which rounds instead. No upstream

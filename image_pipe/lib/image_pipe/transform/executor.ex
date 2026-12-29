@@ -793,11 +793,11 @@ defmodule ImagePipe.Transform.Executor do
          do: {:ok, asset}
   end
 
-  # Workaround for `image`: removing or setting an ICC profile goes through
-  # Vix's mutable image, which copies the image to memory in a linked process.
-  # A corrupt asset then crashes the request instead of failing as a decode
-  # error, so buffer the asset first when color management changes a profile:
-  # the asset has one, or a color frame does.
+  # Removing or setting an ICC profile copies the image to memory. For a corrupt
+  # asset, `Image.remove_metadata/2` then returns an error that doesn't say the
+  # decode failed, and `Vix.Vips.Image.mutate/2` crashes the request. Buffer the
+  # asset first, so the failure is a decode error, when color management changes
+  # a profile: the asset has one, or a color frame does.
   defp materialize_profiled_asset(%State{image: asset} = asset_state, frame) do
     if WorkingColor.tagged?(asset) or (not GrayFrame.gray?(frame) and WorkingColor.tagged?(frame)) do
       Materializer.materialize(asset_state)
@@ -964,10 +964,9 @@ defmodule ImagePipe.Transform.Executor do
     with {:ok, state} <- flush_display(state), do: run_color_optional(state, operation, opts)
   end
 
-  # Workaround for `image`: removing a frame's profile goes through Vix's
-  # mutable image, which copies the frame to memory in a linked process, so a
-  # corrupt lazy source crashes the request there. Buffer a tagged frame first,
-  # so the failure is a decode error.
+  # Removing a frame's profile copies the frame to memory, and the error for a
+  # corrupt lazy source doesn't say the decode failed. Buffer a tagged frame
+  # first, so the failure is a decode error.
   defp materialize_tagged_frame(%State{image: image} = state) do
     case WorkingColor.tagged?(image) do
       true -> materialize_for_metadata(state)
