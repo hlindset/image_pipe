@@ -568,6 +568,7 @@ defmodule ImagePipe.API.CoordinatedCacheWireTest do
     first = Task.Supervisor.async_nolink(supervisor, fn -> request(config, 12) end)
     assert_receive {:blocked, worker}
     second = Task.Supervisor.async_nolink(supervisor, fn -> request(config, 8) end)
+    await_source_waiter(second)
     Agent.update(state, &%{&1 | block: false})
     send(worker, :continue)
     assert Task.await(first).status == 200
