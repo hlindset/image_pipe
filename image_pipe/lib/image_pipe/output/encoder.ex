@@ -729,11 +729,18 @@ defmodule ImagePipe.Output.Encoder do
     end
   end
 
+  # Workaround for `image` 1.3.0: `Image.exif/1` parses the whole EXIF block,
+  # and raises a SystemLimitError on a date part with more digits than the VM's
+  # largest integer (about 1.3 million). When it raises, nothing is kept, the
+  # copyright and artist neither: the field values libvips reports can't be
+  # written back reliably.
   defp kept_exif(image) do
     case Image.exif(image) do
       {:ok, exif} -> exif
       {:error, _no_exif} -> %{}
     end
+  rescue
+    _exception -> %{}
   end
 
   # libvips writes xres/yres (pixels per millimetre) into JFIF, PNG pHYs, and

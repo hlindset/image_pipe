@@ -9,7 +9,7 @@ defmodule ImagePipe.Transform.WorkingColor do
   # Colors go through the libvips conversions the image itself goes through, so
   # a color matches the same color in the image. `Image.Pixel.to_pixel/3`
   # computes them apart from libvips and differs: by 1 level in 8-bit gray, and
-  # by up to 78 of 65535 in 16-bit Display P3 (`image` 1.3.0).
+  # by over 100 of 65535 for some colors in 16-bit Display P3 (`image` 1.3.0).
   @moduledoc false
 
   alias ImagePipe.SrgbProfile
