@@ -12,6 +12,29 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- The Docker images use Erlang 29.2.1 and Elixir 1.20.5. Erlang fixes four
+  problems with certificate checks when the server fetches images over HTTPS.
+  - An origin that sent many extra or unordered certificates could keep a CPU
+    core busy for minutes
+    ([EEF-CVE-2026-123639](https://osv.dev/EEF-CVE-2026-123639)).
+  - Limits on which host names a certificate authority may issue certificates
+    for weren't fully enforced
+    ([EEF-CVE-2026-129343](https://osv.dev/EEF-CVE-2026-129343)).
+  - Erlang accepted some older certificates as certificate authorities
+    even after the first fix for
+    [EEF-CVE-2026-42789](https://osv.dev/EEF-CVE-2026-42789)
+    ([follow-up fix](https://www.erlang.org/docs/29/apps/public_key/notes.html#public_key-1-21-8)).
+  - A certificate could name a different signature algorithm than the one it
+    was signed with. No forged certificates are known
+    ([EEF-CVE-2026-130425](https://osv.dev/EEF-CVE-2026-130425)).
+
+  Elixir fixes slow parsing of URLs with a very long port number
+  ([EEF-CVE-2026-109821](https://osv.dev/EEF-CVE-2026-109821)). In 0.8.0,
+  the server limited request lines to 10,000 bytes and response headers
+  from an origin to 256 KiB, bounding the size of source and redirect URLs.
+
+  Both updates also fix issues that vulnerability scanners may flag in
+  older images but that have no known effect on the server.
 - The server uses `mint` 1.12.2, which fixes two problems in how it fetches
   images from origins:
   - An origin that sent the start of its response a few bytes at a time
