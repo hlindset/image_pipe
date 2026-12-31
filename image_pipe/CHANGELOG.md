@@ -23,6 +23,9 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   affect it. `image_vision` no longer installs `exla`, so add
   `{:exla, "~> 0.12"}` if the app uses EXLA, `Image.Classification`,
   `Image.Captioning`, or `Image.ZeroShot`.
+- Cached images requested with [`meta=copyright`](docs/processing/output.md#meta),
+  the default, are made again on the next request and get new ETags, even
+  when the original has no EXIF data.
 - The bundled detector now finds faces in images more than about twice as wide
   as they are tall, or the reverse, and more small faces in images that aren't
   close to square. It runs the model several times on any image that isn't

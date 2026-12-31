@@ -248,11 +248,19 @@ defmodule ImagePipe.Output.Policy do
   """
   @spec identity_material(t()) :: keyword()
   def identity_material(%__MODULE__{} = policy) do
-    case identity_selection(policy) do
-      :source_negotiated -> all_formats_material(policy)
-      {_selection, format} -> resolved_material(policy, resolved(policy, format))
-    end
+    material =
+      case identity_selection(policy) do
+        :source_negotiated -> all_formats_material(policy)
+        {_selection, format} -> resolved_material(policy, resolved(policy, format))
+      end
+
+    copyright_material(policy.keep_copyright) ++ material
   end
+
+  # `image` 1.x keeps the copyright and artist even with a malformed EXIF date.
+  # The key and ETag are built before we can inspect the source's EXIF.
+  defp copyright_material(true), do: [copyright_revision: 2]
+  defp copyright_material(false), do: []
 
   defp resolved_material(policy, %Resolved{} = resolved) do
     [
