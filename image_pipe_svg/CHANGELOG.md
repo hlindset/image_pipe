@@ -29,8 +29,10 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   they render faster. A blur counts for about a third of what it did or less,
   and `feMorphology` and `feConvolveMatrix` with large kernels for much less.
   Simple filters such as `feOffset` and `feColorMatrix` count for two to three
-  times as much. Some SVGs that were rejected now render, and a few that
-  rendered may be rejected.
+  times as much. Only filter steps that contribute to the final result
+  count toward `max_render_work` and the memory limit (`max_render_pixels`).
+  Some SVGs that were rejected now render, and a few that rendered may be
+  rejected.
 
 ### Fixed
 

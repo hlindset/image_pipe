@@ -1,5 +1,5 @@
 use filtra::IntRect as PixelRect;
-use filtra::types::{ColorInterpolation, Primitive, Rect as UserRect};
+use filtra::types::{ColorInterpolation, Input, Primitive, Rect as UserRect};
 use resvg::tiny_skia::{IntRect, IntSize, PathSegment, Point, Rect, Transform};
 use resvg::usvg::{self, Group, ImageKind, Node, Paint, filter};
 
@@ -315,7 +315,21 @@ impl Walk {
         self.work += PER_FILTER;
         self.alloc(plan.buffer_count() as f64 * largest, |walk| {
             walk.alloc(largest, |_| {});
-            for (node, subregion) in filter.nodes().iter().zip(subregions) {
+            // filtra renders only the last primitive and its dependencies.
+            // Inputs always refer to earlier nodes, so one reverse pass
+            // counts each result once, even when several nodes read it.
+            let nodes = filter.nodes();
+            let mut needed = vec![false; nodes.len()];
+            for (i, node) in nodes.iter().enumerate().rev() {
+                if i + 1 != nodes.len() && !needed[i] {
+                    continue;
+                }
+                for &input in &node.inputs {
+                    if let Input::Result(index) = input {
+                        needed[index] = true;
+                    }
+                }
+
                 let primitive = primitive_cost(&node.primitive, region, sx, sy);
                 walk.work += primitive.work;
                 if node.color_interpolation == ColorInterpolation::LinearRgb {
@@ -323,6 +337,7 @@ impl Walk {
                 }
                 walk.alloc(primitive.scratch, |_| {});
                 if let Primitive::Image(root) = &node.primitive {
+                    let subregion = subregions[i];
                     let rect = covered_pixels(scale, subregion).intersect(&region);
                     walk.filter_image(root, subregion, scale, rect);
                 }

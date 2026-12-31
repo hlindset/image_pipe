@@ -111,6 +111,34 @@ fn filtered(primitives: &str) -> String {
 }
 
 #[test]
+fn filter_cost_counts_only_inputs_that_reach_the_result() {
+    let estimate = |primitives: &str| {
+        let svg = filtered(primitives);
+        let tree = parse(svg.as_bytes(), &FontdbResolver::default(), &LIMITS).unwrap();
+        cost::estimate(&tree, 100, 100)
+    };
+    let pixel = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+    let branch =
+        format!(r#"<feImage href="{pixel}"/><feMorphology radius="50" result="expanded"/>"#);
+
+    let flood = estimate("<feFlood/>");
+    let unused = estimate(&format!("{branch}<feFlood/>"));
+    assert_eq!((unused.images, unused.image_pixels), (0, 0));
+    assert_eq!((unused.work, unused.peak), (flood.work, flood.peak));
+
+    let blend = estimate(&format!(
+        r#"{branch}<feImage href="{pixel}" result="other"/><feBlend in="expanded" in2="other"/>"#
+    ));
+    assert_eq!((blend.images, blend.image_pixels), (2, 2));
+    assert!(blend.peak > flood.peak);
+
+    let shared = estimate(&format!(
+        r#"{branch}<feBlend in="expanded" in2="expanded"/>"#
+    ));
+    assert_eq!((shared.images, shared.image_pixels), (1, 1));
+}
+
+#[test]
 fn peak_covers_each_filter_primitive() {
     let row = "1 ".repeat(60);
     let cases = [
