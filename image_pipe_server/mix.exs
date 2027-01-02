@@ -37,7 +37,7 @@ defmodule ImagePipeServer.MixProject do
       image_pipe_svg_deps() ++
       [
         # 1.13.1 fixes GHSA-69m6-wcv4-rwcf and GHSA-v53v-9hvg-37jf.
-        {:bandit, "~> 1.15.0"},
+        {:bandit, "~> 1.16.0"},
         {:plug, "~> 1.18"},
         {:toml, "~> 0.7.0"},
         # JSON log formats for log collectors ([telemetry] log_format).
@@ -73,7 +73,7 @@ defmodule ImagePipeServer.MixProject do
   # detector: `image_vision` with its ONNX backend `ortex` (a Rust NIF).
   defp vision_deps do
     if System.get_env("IMAGE_VISION") in ["1", "true"],
-      do: [{:image_vision, "~> 0.4"}, {:ortex, "~> 0.1"}],
+      do: [{:image_vision, "~> 0.7"}, {:ortex, "~> 0.1"}],
       else: []
   end
 

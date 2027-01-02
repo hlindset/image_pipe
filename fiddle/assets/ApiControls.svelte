@@ -195,7 +195,8 @@
       aria-label="Processing options"
       bind:value={apiState.options}
       rows="5"
-      spellcheck="false"></textarea>
+      spellcheck="false"
+    ></textarea>
   </label>
   <p>Separate options with a slash. Use <code>-</code> to start another processing group.</p>
 </details>

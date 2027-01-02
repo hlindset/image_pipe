@@ -86,15 +86,20 @@ defmodule ImagePipe.Transform.Detector.ImageVision.Objects do
   # (the IMAGE_VISION=1 test lane); absent it, Dialyzer sees an unknown function.
   @dialyzer {:nowarn_function, run_object_detection: 2}
   defp run_object_detection(image, classes) do
-    regions =
-      image
-      |> Image.Detection.detect(min_score: @min_score, repo: @repo, filename: @filename)
-      |> Enum.map(fn %{label: label, score: score, box: box} ->
-        %{label: String.replace(label, " ", "_"), score: score, box: box}
-      end)
-      |> filter_classes(classes)
+    options = [min_score: @min_score, repo: @repo, filename: @filename]
 
-    {:ok, regions}
+    case Image.Detection.detect(image, options) do
+      {:ok, objects} ->
+        regions =
+          Enum.map(objects, fn %{label: label, score: score, box: box} ->
+            %{label: String.replace(label, " ", "_"), score: score, box: box}
+          end)
+
+        {:ok, filter_classes(regions, classes)}
+
+      {:error, error} ->
+        {:error, {:detector, error}}
+    end
   rescue
     error -> {:error, {:detector, error}}
   end

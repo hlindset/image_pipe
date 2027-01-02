@@ -5,6 +5,11 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The server accepts request headers of up to 32,768 bytes each, instead of
+  10,000. A longer header still gets a `431` response.
+
 ### Security
 
 - The server uses `mint` 1.12.2, which fixes two problems in how it fetches

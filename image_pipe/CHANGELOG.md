@@ -11,11 +11,36 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on `vix` must allow `~> 0.46`. If the app calls `vix` itself, check the
   [`vix` changelog](https://hexdocs.pm/vix/changelog.html) for changes that
   affect it.
+- **Breaking:** Requires `image` 1.3 instead of 0.75. An app that also depends
+  on `image` must allow `~> 1.3`. If the app calls `image` itself, check the
+  [`image` changelog](https://hexdocs.pm/image/changelog.html) for changes that
+  affect it.
+- **Breaking:** The bundled [face and object
+  detector](docs/enabling-detection.md) needs `image_vision` 0.7 instead of
+  0.4. If your app depends on `image_vision`, change it to `~> 0.7`. If the
+  app calls `image_vision` itself, check the [`image_vision`
+  changelog](https://hexdocs.pm/image_vision/changelog.html) for changes that
+  affect it. `image_vision` no longer installs `exla`, so add
+  `{:exla, "~> 0.12"}` if the app uses EXLA, `Image.Classification`,
+  `Image.Captioning`, or `Image.ZeroShot`.
+- Cached images requested with [`meta=copyright`](docs/processing/output.md#meta),
+  the default, are made again on the next request and get new ETags, even
+  when the original has no EXIF data.
+- The bundled detector now finds faces in images more than about twice as wide
+  as they are tall, or the reverse, and more small faces in images that aren't
+  close to square. It runs the model several times on any image that isn't
+  close to square, so finding faces takes about three times as long as before
+  for a 4:3 photo, four times for a 16:9 one, and up to 25 times for a very
+  long panorama. Cached results that used face detection are made again the
+  next time they're requested, and their ETags change.
 - A streamed response no longer holds one of the VM's dirty I/O schedulers
   (10 by default) while it waits for a slow client.
 
 ### Fixed
 
+- A malformed date in a source's EXIF data, such as `2024:01:01 02+02:00:00`,
+  no longer removes the copyright and artist from the result under
+  [`meta=copyright`](docs/processing/output.md#meta), the default.
 - A source whose EXIF copyright or artist isn't valid UTF-8, such as a
   copyright sign written as the single Latin-1 byte `0xA9`, no longer fails
   with a `500` under [`meta=copyright`](docs/processing/output.md#meta),

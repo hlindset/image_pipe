@@ -235,7 +235,7 @@ defmodule ImagePipe.MixProject do
       {:opentelemetry_api, "~> 1.5", optional: true},
       {:opentelemetry, "~> 1.7", only: :test},
       {:nimble_options, "~> 1.1"},
-      {:image, "~> 0.75"},
+      {:image, "~> 1.3"},
       {:ssimulacra2, "~> 0.1.0"},
       {:vix, "~> 0.46"},
       {:req, "~> 0.8.0-rc.0"},
@@ -243,16 +243,10 @@ defmodule ImagePipe.MixProject do
       {:boundary, "~> 0.10", runtime: false},
       {:excoveralls, ">= 0.0.0", only: [:test], runtime: false},
       {:ex_doc, "~> 0.35", only: :dev, runtime: false},
-      {:makeup_syntect, "~> 0.1.4", only: :dev, runtime: false},
+      {:makeup_syntect, "~> 0.2", only: :dev, runtime: false},
       {:makeup_eex, "~> 2.0", only: :dev, runtime: false},
-      # makeup_syntect (docs) pins rustler_precompiled ~> 0.8.2, ssimulacra2 needs
-      # 0.9. The override only matters where makeup_syntect is present, but its
-      # `only:` applies to ssimulacra2's copy too, so it must cover those envs.
-      {:rustler_precompiled, "~> 0.9", only: [:dev, :test], override: true},
-      # Builds image_pipe_svg's NIF from source (config/config.exs). Overrides
-      # makeup_syntect's ~> 0.37.1, which it doesn't use: it downloads
-      # precompiled NIFs.
-      {:rustler, "~> 0.38.0", only: [:dev, :test], runtime: false, override: true},
+      # Builds image_pipe_svg's NIF from source (config/config.exs).
+      {:rustler, "~> 0.38.0", only: [:dev, :test], runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:ex_slop, "~> 0.4", only: [:dev, :test], runtime: false},
       {:ex_dna, "~> 1.5", only: [:dev, :test], runtime: false},
@@ -275,7 +269,7 @@ defmodule ImagePipe.MixProject do
     ml_test_deps =
       if System.get_env("IMAGE_VISION") in ["1", "true"] do
         [
-          {:image_vision, "~> 0.4", only: :test},
+          {:image_vision, "~> 0.7", only: :test},
           {:ortex, "~> 0.1", only: :test}
         ]
       else

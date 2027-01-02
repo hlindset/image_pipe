@@ -74,7 +74,9 @@
 >
   <span class="point-picker-surface" bind:this={surface}>
     <img {src} alt="" draggable="false" />
-    <span class="point-picker-marker" style={`left: ${markerX * 100}%; top: ${markerY * 100}%;`}
+    <span
+      class="point-picker-marker"
+      style={`left: ${markerX * 100}%; top: ${markerY * 100}%;`}
     ></span>
   </span>
 </button>

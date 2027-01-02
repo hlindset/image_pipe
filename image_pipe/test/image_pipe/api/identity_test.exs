@@ -322,6 +322,29 @@ defmodule ImagePipe.API.IdentityTest do
   end
 
   describe "output-policy material" do
+    test "the EXIF fix changes the cache key and ETag only when keeping copyright" do
+      for format <- [[], ["format=jpeg"]] do
+        default = prepared_material!(format)
+        assert default == prepared_material!(["meta=copyright" | format])
+
+        previous =
+          update_in(
+            default.representation[:output_policy],
+            &Keyword.delete(&1, :copyright_revision)
+          )
+
+        current = build(source_identity(), default)
+        old = build(source_identity(), previous)
+        assert current.cache_key.hash != old.cache_key.hash
+        assert current.etag != old.etag
+
+        for mode <- ["meta=keep", "meta=strip"] do
+          material = prepared_material!([mode | format])
+          refute Keyword.has_key?(material.representation[:output_policy], :copyright_revision)
+        end
+      end
+    end
+
     test "equal effective metadata, profile, and HDR policy has equal concrete identity" do
       host_material =
         prepared_material!([],
