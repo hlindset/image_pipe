@@ -6,11 +6,10 @@ defmodule ImagePipe.Transform.WorkingColor do
   # and converts a whole tagged image into another image's space. An embedded
   # profile equivalent to sRGB (`ImagePipe.SrgbProfile`) counts as untagged.
   #
-  # Workaround for `image` (0.72, unchanged on main as of 2026-10): colors are
-  # resolved here through libvips rather than `Image.Pixel.to_pixel/3`, which
-  # maps an sRGB color to a gray image's band as Lab L*/100 scaled to the band
-  # range (#808080 becomes 137) where libvips stores gray as relative luminance
-  # with the sRGB transfer curve (128). It also ignores embedded profiles.
+  # Colors go through the libvips conversions the image itself goes through, so
+  # a color matches the same color in the image. `Image.Pixel.to_pixel/3`
+  # computes them apart from libvips and differs: by 1 level in 8-bit gray, and
+  # by over 100 of 65535 for some colors in 16-bit Display P3 (`image` 1.3.0).
   @moduledoc false
 
   alias ImagePipe.SrgbProfile

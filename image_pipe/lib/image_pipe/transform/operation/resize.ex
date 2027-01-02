@@ -59,7 +59,7 @@ defmodule ImagePipe.Transform.Operation.Resize do
     end
   end
 
-  # Workaround for `image` 0.72.0: `Image.resize/3` casts the unpremultiplied
+  # Workaround for `image` 1.3.0: `Image.resize/3` casts the unpremultiplied
   # float result back to the band format, which truncates, so a semi-transparent
   # [200, 120, 37, 100] comes back as [200, 119, 37, 100]. The premultiply
   # helper rounds instead. No upstream fix yet (image_plug-qeqt).

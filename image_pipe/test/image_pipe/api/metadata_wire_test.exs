@@ -41,6 +41,14 @@ defmodule ImagePipe.API.MetadataWireTest do
     assert_metadata(response("format=webp", config), :strip)
   end
 
+  test "an EXIF date with more digits than an integer can hold doesn't fail the request" do
+    config = mount(body: long_date_png())
+
+    for format <- ["png", "jpeg"] do
+      assert_metadata(response("format=#{format}", config), :strip)
+    end
+  end
+
   describe "malformed EXIF text" do
     @formats ["jpeg", "webp", "png", "avif"]
 
@@ -605,6 +613,30 @@ defmodule ImagePipe.API.MetadataWireTest do
       end)
 
     Image.write!(with_exif, :memory, suffix: ".jpg", strip_metadata: false)
+  end
+
+  # IFD0 Copyright "Jan", and a DateTime whose year has 1.4 million digits, more
+  # than the VM's largest integer. JPEG segments are too short for it, so it's in a PNG `eXIf` chunk.
+  defp long_date_png do
+    date = [String.duplicate("9", 1_400_000), ":01:01 00:00:00", 0]
+
+    exif =
+      IO.iodata_to_binary([
+        "II",
+        <<42::little-16, 8::little-32, 2::little-16, 0x0132::little-16, 2::little-16,
+          IO.iodata_length(date)::little-32, 38::little-32, 0x8298::little-16, 2::little-16,
+          4::little-32, "Jan", 0, 0::little-32>>,
+        date
+      ])
+
+    chunk =
+      <<byte_size(exif)::32, "eXIf", exif::binary, :erlang.crc32(["eXIf", exif])::32>>
+
+    # The PNG signature and IHDR chunk are 33 bytes.
+    <<head::binary-size(33), rest::binary>> =
+      Image.write!(Image.new!(100, 100, color: :white), :memory, suffix: ".png")
+
+    head <> chunk <> rest
   end
 
   # IFD0 DateTime stored as SHORT 2024, as some cameras and editors write it.

@@ -729,14 +729,11 @@ defmodule ImagePipe.Output.Encoder do
     end
   end
 
-  # Workaround for `image` 0.72.0: `Image.exif/1` parses the whole EXIF
-  # block, and `Image.Exif.Decode.date_time/1` raises on a date field it
-  # can't parse instead of keeping the raw value: an ArgumentError when the
-  # parts aren't integers (such as `2024:01:01 02+02:00:00`), and a
-  # FunctionClauseError when the tag is stored as a number rather than text.
-  # `image` 1.0 parses such dates without raising. When it raises, nothing is
-  # kept, the copyright and artist neither: the field values libvips reports
-  # can't be written back reliably.
+  # Workaround for `image` 1.3.0: `Image.exif/1` parses the whole EXIF block,
+  # and raises a SystemLimitError on a date part with more digits than the VM's
+  # largest integer (about 1.3 million). When it raises, nothing is kept, the
+  # copyright and artist neither: the field values libvips reports can't be
+  # written back reliably.
   defp kept_exif(image) do
     case Image.exif(image) do
       {:ok, exif} -> exif

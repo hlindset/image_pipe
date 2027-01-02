@@ -1,10 +1,6 @@
 defmodule ImagePipe.Transform.Alpha do
-  # Adds an opaque alpha band at the full scale of the image's band format.
-  #
-  # Workaround for `image` (0.72): `Image.add_alpha(image, :opaque)` writes 255
-  # into the new band whatever the band format, so a 16-bit image gets alpha
-  # 255/65535 and comes out 0.4% opaque. elixir-image/image#231 fixes it
-  # upstream; until a release carries it, add the band directly.
+  # Adds an opaque alpha band at the full scale of the image's band format, as
+  # a constant instead of the full-size alpha image `Image.add_alpha/2` joins.
   @moduledoc false
 
   alias Vix.Vips.Image, as: VipsImage

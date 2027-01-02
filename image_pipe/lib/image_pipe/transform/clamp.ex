@@ -182,7 +182,7 @@ defmodule ImagePipe.Transform.Clamp do
   # is what keeps an extreme aspect ratio (e.g. 40000x1) from rounding the short
   # axis to 0 under a tight cap.
   #
-  # Workaround for `image` 0.72.0: `Image.resize/3` truncates the
+  # Workaround for `image` 1.3.0: `Image.resize/3` truncates the
   # unpremultiplied result of an image with alpha, losing a level. The resize
   # operation's resampler rounds instead, and resizes 16-bit images in float
   # (image_plug-qeqt).
