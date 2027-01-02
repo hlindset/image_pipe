@@ -43,7 +43,7 @@ jobs:
         toolchain:
           - { elixir: 1.18.5-otp-27, erlang: "27" }
           - { elixir: 1.19.6-otp-28, erlang: "28" }
-          - { elixir: 1.20.4-otp-29, erlang: "29.1.1" }
+          - { elixir: 1.20.5-otp-29, erlang: "29.2.1" }
     env:
       # Use only the tools mise-action installs, not every tool in mise.toml.
       MISE_EXEC_AUTO_INSTALL: "false"
