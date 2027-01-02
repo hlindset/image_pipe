@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use resvg::usvg::roxmltree::{self, Node, NodeId};
-use resvg::usvg::{self, ImageHrefResolver, ImageKind, Options};
+use resvg::usvg::{self, FontResolver, ImageHrefResolver, ImageKind, Options, Resolvers};
 
 use crate::entities;
 
@@ -86,17 +86,13 @@ pub enum Error {
 /// External `href`s resolve to nothing. Embedded `data:` images resolve only
 /// as PNG, JPEG, GIF, WebP, or SVG whose declared media type matches their
 /// signature; anything else, including gzip-compressed SVG, renders as empty.
-pub fn parse(
-    data: &[u8],
-    fontdb: Arc<usvg::fontdb::Database>,
-    limits: &Limits,
-) -> Result<usvg::Tree, Error> {
+pub fn parse(data: &[u8], fonts: &dyn FontResolver, limits: &Limits) -> Result<usvg::Tree, Error> {
     let text = std::str::from_utf8(data).map_err(|_| Error::Parse("not UTF-8".into()))?;
     let (doc, usage) = checked_document(text, limits)?;
 
     let violation = Arc::new(Mutex::new(None));
-    let options = options(fontdb, *limits, usage, violation.clone());
-    let tree = usvg::Tree::from_xmltree(&doc, &options);
+    let resolvers = resolvers(fonts, *limits, usage, violation.clone());
+    let tree = usvg::Tree::from_xmltree(&doc, &Options::default(), &resolvers);
 
     if let Some(error) = violation.lock().unwrap().take() {
         return Err(error);
@@ -174,18 +170,21 @@ fn checked_document<'input>(
     Ok((doc, usage))
 }
 
-fn options(
-    fontdb: Arc<usvg::fontdb::Database>,
+fn resolvers(
+    fonts: &dyn FontResolver,
     limits: Limits,
     outer: Usage,
     violation: Arc<Mutex<Option<Error>>>,
-) -> Options<'static> {
+) -> Resolvers<'_> {
     let depth = Arc::new(AtomicU32::new(0));
     // Embedded SVGs share the outer document's limits, since usvg parses an
     // image again for each `<use>` copy of it.
     let nested = Arc::new(Mutex::new(outer));
 
-    let resolve_data = move |mime: &str, data: Arc<Vec<u8>>, opts: &Options| {
+    let resolve_data = move |mime: &str,
+                             data: Arc<Vec<u8>>,
+                             opts: &Options,
+                             resolvers: &Resolvers| {
         if data.starts_with(&[0x1f, 0x8b]) {
             return None;
         }
@@ -236,15 +235,14 @@ fn options(
                 }
                 drop(used);
                 depth.fetch_add(1, Ordering::SeqCst);
-                let tree = usvg::Tree::from_data_nested(&data, opts);
+                let tree = usvg::Tree::from_data_nested(&data, opts, resolvers);
                 depth.fetch_sub(1, Ordering::SeqCst);
                 return tree.ok().map(ImageKind::SVG);
             }
             _ => return None,
         };
 
-        let size = imagesize::blob_size(kind_data(&kind)).ok()?;
-        let pixels = (size.width as u64).saturating_mul(size.height as u64);
+        let pixels = image_pixels(&kind)?;
         if pixels > limits.max_image_pixels {
             record(&violation, Error::ImageTooLarge(pixels));
             return None;
@@ -252,15 +250,62 @@ fn options(
         Some(kind)
     };
 
-    let mut options = Options {
-        fontdb,
-        ..Options::default()
+    Resolvers {
+        image_href: ImageHrefResolver {
+            resolve_data: Box::new(resolve_data),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+        font: fonts,
+    }
+}
+
+/// The pixels resvg decodes for an embedded raster image, or `None` when its
+/// header can't be read.
+pub fn image_pixels(kind: &ImageKind) -> Option<u64> {
+    let data = kind_data(kind);
+    let pixels = |width: usize, height: usize| (width as u64).saturating_mul(height as u64);
+    if let (ImageKind::GIF(_), Some((width, height))) = (kind, gif_frame_size(data)) {
+        return Some(pixels(width, height));
+    }
+    let size = imagesize::blob_size(data).ok()?;
+    Some(pixels(size.width, size.height))
+}
+
+/// The size of a GIF's first frame, the only one resvg decodes. It can be far
+/// larger than the size in the header, which is what `imagesize` reads.
+fn gif_frame_size(data: &[u8]) -> Option<(usize, usize)> {
+    const COLOR_TABLE: usize = 13;
+    let flags = *data.get(10)?;
+    let table = if flags & 0x80 == 0 {
+        0
+    } else {
+        3 << ((flags & 7) + 1)
     };
-    options.image_href_resolver = ImageHrefResolver {
-        resolve_data: Box::new(resolve_data),
-        resolve_string: Box::new(|_, _| None),
-    };
-    options
+    let mut at = COLOR_TABLE + table;
+    loop {
+        match *data.get(at)? {
+            // An extension: a label, then blocks led by their length, up to an
+            // empty one.
+            0x21 => {
+                at += 2;
+                loop {
+                    let length = usize::from(*data.get(at)?);
+                    at += 1 + length;
+                    if length == 0 {
+                        break;
+                    }
+                }
+            }
+            0x2C => {
+                let side = |at: usize| {
+                    let bytes = data.get(at..at + 2)?;
+                    Some(usize::from(u16::from_le_bytes([bytes[0], bytes[1]])))
+                };
+                return Some((side(at + 5)?, side(at + 7)?));
+            }
+            _ => return None,
+        }
+    }
 }
 
 fn kind_data(kind: &ImageKind) -> &[u8] {

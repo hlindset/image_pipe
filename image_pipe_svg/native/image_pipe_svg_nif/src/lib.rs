@@ -1,4 +1,6 @@
 mod cost;
+#[cfg(test)]
+mod cost_tests;
 mod entities;
 mod fonts;
 mod parse;
@@ -6,15 +8,13 @@ mod parse;
 mod prescan_tests;
 mod render;
 
-use std::sync::Arc;
-
 use resvg::usvg;
 use rustler::{Binary, Env, NifResult, NifTaggedEnum, OwnedBinary, Resource, ResourceArc};
 
 // Neither resource is mutated after it's built, so a panic can't leave one
-// half-updated. Font data sits behind `dyn AsRef<[u8]>`, which isn't
-// `RefUnwindSafe` by itself.
-struct Fonts(Arc<usvg::fontdb::Database>);
+// half-updated. Font data and the resolver's loader sit behind trait objects,
+// which aren't `RefUnwindSafe` by themselves.
+struct Fonts(usvg::FontdbResolver);
 
 impl std::panic::RefUnwindSafe for Fonts {}
 
@@ -87,8 +87,7 @@ fn load_fonts(
         .into_iter()
         .map(|(name, data)| (name, data.as_slice().to_vec()))
         .collect();
-    let db = fonts::load(files, fallback)?;
-    Ok(ResourceArc::new(Fonts(Arc::new(db))))
+    Ok(ResourceArc::new(Fonts(fonts::load(files, fallback)?)))
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
@@ -107,8 +106,8 @@ fn parse(
         max_text,
     };
     let data = data.as_slice();
-    let fontdb = fonts.0.clone();
-    let parsed = with_stack(move || parse::parse(data, fontdb, &limits))?;
+    let fonts = &fonts.0;
+    let parsed = with_stack(|| parse::parse(data, fonts, &limits))?;
 
     Ok(parsed.map_err(ParseError::from).map(|tree| {
         let size = tree.size();
@@ -131,11 +130,11 @@ fn cost(
     Ok((cost.work, cost.peak, cost.images, cost.image_pixels))
 }
 
-/// Drawn geometry must stay this close to the canvas, in pixels. tiny-skia
-/// turns paths into fixed-point edges without the clipping Skia does first,
-/// so geometry much further away overflows them. That panics inside a
-/// destructor, which aborts the VM instead of unwinding. Skia keeps clipped
-/// paths within the same range.
+/// Drawn geometry must stay this close to the origin of the pixmap it's drawn
+/// into, the canvas or a layer, in pixels. tiny-skia turns paths into
+/// fixed-point edges without the clipping Skia does first, so geometry much
+/// further away overflows them. That panics inside a destructor, which aborts
+/// the VM instead of unwinding. Skia keeps clipped paths within the same range.
 const MAX_EXTENT: f64 = 32767.0;
 
 /// Renders the document, or returns how far its geometry reaches when that's

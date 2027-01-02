@@ -397,6 +397,35 @@ defmodule ImagePipe.SVGTest do
       assert {:ok, _rgba} = SVG.render(document, 10, 10)
     end
 
+    test "refuses geometry far past a layer, however close to the canvas", %{fonts: fonts} do
+      # The layer starts at the blur's far left edge, not at the canvas.
+      source =
+        svg("""
+        <filter id="f" filterUnits="userSpaceOnUse" x="-20" y="0" width="30" height="10">
+          <feGaussianBlur stdDeviation="1"/>
+        </filter>
+        <g filter="url(#f)"><path d="M0 0H32760V10z"/></g>
+        """)
+
+      {:ok, document} = SVG.parse(source, fonts)
+      assert {:error, {:out_of_range, extent}} = SVG.render(document, 10, 10)
+      assert extent in 32_768..32_780
+    end
+
+    test "allows a mask region that reaches far past the canvas", %{fonts: fonts} do
+      source =
+        svg("""
+        <mask id="m" maskUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000">
+          <rect width="5" height="10" fill="white"/>
+        </mask>
+        <rect width="10" height="10" fill="#ff0000" mask="url(#m)"/>
+        """)
+
+      rgba = render!(source, fonts, 10, 10)
+      assert pixel(rgba, 10, 2, 5) == [255, 0, 0, 255]
+      assert pixel(rgba, 10, 8, 5) == [0, 0, 0, 0]
+    end
+
     test "renders at the requested size", %{fonts: fonts} do
       rgba = render!(svg(~s(<rect width="5" height="10" fill="#ff0000"/>)), fonts, 40, 40)
 
@@ -507,6 +536,24 @@ defmodule ImagePipe.SVGTest do
       assert {:ok, _} = SVG.parse(svg(image), fonts, max_image_pixels: 200)
     end
 
+    test "count a GIF by its frame, however small its header says it is", %{fonts: fonts} do
+      # A 1×1 screen and a comment, then a 300×200 frame.
+      gif =
+        <<"GIF89a", 1::little-16, 1::little-16, 0x80, 0, 0, 255, 0, 0, 0, 0, 0>> <>
+          <<0x21, 0xFE, 2, "hi", 0>> <>
+          <<0x2C, 0::32, 300::little-16, 200::little-16, 0, 2, 1, 0x2C, 0, 0x3B>>
+
+      source =
+        svg(~s(<image width="10" height="10" href="#{data_uri("image/gif", gif)}"/>))
+
+      assert {:error, {:image_too_large, 60_000}} =
+               SVG.parse(source, fonts, max_image_pixels: 59_999)
+
+      {:ok, document} = SVG.parse(source, fonts)
+      assert %{image_pixels: 60_000, peak: peak} = SVG.cost(document, 10, 10)
+      assert peak > 60_000
+    end
+
     test "nest at most two levels deep", %{fonts: fonts} do
       nest = fn source ->
         svg(~s(<image width="10" height="10" href="#{data_uri("image/svg+xml", source)}"/>))
@@ -561,16 +608,21 @@ defmodule ImagePipe.SVGTest do
       assert SVG.cost(deep, 100, 100).peak > 10 * SVG.cost(shallow, 100, 100).peak
     end
 
-    test "weights morphology by its kernel at the render scale", %{fonts: fonts} do
-      dilate =
-        svg(
-          ~s(<filter id="f"><feMorphology operator="dilate" radius="2"/></filter>) <>
-            ~s[<rect width="10" height="10" filter="url(#f)"/>]
-        )
+    test "weights a convolution by its kernel", %{fonts: fonts} do
+      convolve = fn order ->
+        kernel = String.duplicate("1 ", order * order)
 
-      {:ok, document} = SVG.parse(dilate, fonts)
-      # 10× the size gives 100× the pixels and a kernel 10× wider and taller.
-      assert SVG.cost(document, 100, 100).work > 1_000 * SVG.cost(document, 10, 10).work
+        {:ok, document} =
+          svg(
+            ~s(<filter id="f"><feConvolveMatrix order="#{order}" kernelMatrix="#{kernel}"/></filter>) <>
+              ~s[<rect width="10" height="10" filter="url(#f)"/>]
+          )
+          |> SVG.parse(fonts)
+
+        SVG.cost(document, 500, 500).work
+      end
+
+      assert convolve.(20) > 10 * convolve.(3)
     end
   end
 end

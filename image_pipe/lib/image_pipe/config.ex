@@ -148,9 +148,11 @@ defmodule ImagePipe.Config do
         max_render_pixels: [
           type: :pos_integer,
           doc: """
-          Maximum pixels, at 4 bytes each, of an SVG's images held at once \
-          while it renders: the canvas, plus a layer for each group with \
-          opacity, a filter, a clip path, or a mask. Defaults to four times \
+          Maximum pixels, at 4 bytes each, that rendering an SVG can hold in \
+          memory at once: the canvas, a layer for each group with opacity, a \
+          filter, a clip path, or a mask, the buffers of filters, pattern \
+          tiles, and embedded SVGs, and up to four times the pixels of an \
+          embedded image while it's decoded. Defaults to four times \
           `:max_input_pixels`, a canvas of the largest size allowed and \
           three layers, which with the default `:max_input_pixels` is about \
           640 MB. An SVG that needs more fails the request before it renders.

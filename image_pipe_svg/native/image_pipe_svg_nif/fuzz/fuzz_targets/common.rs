@@ -2,14 +2,14 @@
 #![allow(dead_code)]
 
 //! What every target shares: the limits ImagePipe passes by default, an empty
-//! font database, and a stack as large as the NIF's.
+//! font resolver, and a stack as large as the NIF's.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::LazyLock;
 
 use image_pipe_svg_nif_fuzz::cost::estimate;
 use image_pipe_svg_nif_fuzz::parse::{Limits, parse};
 use image_pipe_svg_nif_fuzz::render::render;
-use resvg::usvg::fontdb::Database;
+use resvg::usvg::FontdbResolver;
 
 pub const LIMITS: Limits = Limits {
     max_elements: 200_000,
@@ -24,10 +24,8 @@ const MAX_WORK: u64 = 100_000_000;
 const MAX_PEAK: u64 = 160_000_000;
 const MAX_EXTENT: f64 = 32767.0;
 
-pub fn fonts() -> Arc<Database> {
-    static FONTS: OnceLock<Arc<Database>> = OnceLock::new();
-    FONTS.get_or_init(|| Arc::new(Database::new())).clone()
-}
+/// A resolver without any fonts.
+pub static FONTS: LazyLock<FontdbResolver> = LazyLock::new(FontdbResolver::default);
 
 /// Writes `data` to the file `FUZZ_LAST_INPUT` names, if set. libFuzzer
 /// can't save the input when the stack overflows on another thread, so this
@@ -56,7 +54,7 @@ pub fn on_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
 pub fn parse_and_render(data: &[u8]) {
     record(data);
     on_stack(|| {
-        let Ok(tree) = parse(data, fonts(), &LIMITS) else {
+        let Ok(tree) = parse(data, &*FONTS, &LIMITS) else {
             return;
         };
         let cost = estimate(&tree, 64, 64);

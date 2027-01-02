@@ -126,7 +126,7 @@ defmodule ImagePipe.SVG do
       and masks, patterns, filters, and `objectBoundingBox` clip paths for
       each element using them. Defaults to 200,000.
     * `:max_image_pixels` - pixels allowed in any one embedded raster
-      image, read from its header. Defaults to 40,000,000.
+      image, measured before decoding it. Defaults to 40,000,000.
     * `:max_entity_expansion` - characters the document's entity references
       may expand to, estimated before parsing. A few kilobytes of entity
       declarations can otherwise expand to hundreds of megabytes. Defaults to
@@ -161,8 +161,10 @@ defmodule ImagePipe.SVG do
   rendering it.
 
   `work` counts pixels pushed through offscreen pixmaps, weighted by how
-  slowly each kind of pixmap work runs. `peak` is the most pixmap pixels
-  alive at once, including the output. `images` and `image_pixels` count
+  slowly each kind of pixmap work runs. `peak` is the most pixels held in
+  memory at once, at 4 bytes each: the output, and the buffers of layers,
+  clip paths, masks, filters, pattern tiles, embedded SVGs, and image
+  decoders. `images` and `image_pixels` count
   embedded raster image draws and the pixels they decode.
   """
   @spec cost(Document.t(), pos_integer(), pos_integer()) :: cost()
@@ -177,8 +179,9 @@ defmodule ImagePipe.SVG do
   straight-alpha RGBA pixels, row by row.
 
   Refuses with `{:out_of_range, pixels}` when drawn geometry reaches more
-  than 32,767 pixels from the canvas at that size, counting control points
-  and stroke width: the renderer's fixed-point edges overflow past that.
+  than 32,767 pixels, at that size, from the top left corner of the canvas
+  or of the layer it's drawn into, counting control points and stroke width.
+  Geometry much further out overflows the renderer's fixed-point numbers.
   """
   @spec render(Document.t(), pos_integer(), pos_integer()) ::
           {:ok, binary()} | {:error, {:out_of_range, non_neg_integer()}}
