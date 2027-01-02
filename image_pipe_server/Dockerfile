@@ -26,8 +26,8 @@ FROM ${ELIXIR_IMAGE} AS toolchain
 # SIMD (about twice as fast resizing and blurring as the orc fallback). Loaders for
 # families ImagePipe rejects are disabled explicitly, so a dependency appearing
 # in the base image can't add one.
-ARG VIPS_VERSION=8.18.7
-ARG VIPS_SHA256=5baaead3b0bb20ffdb9e9ff09aa9fda08620923df77b63b436654cb5e0b3bf94
+ARG VIPS_VERSION=8.19.0
+ARG VIPS_SHA256=a2eb91459bd12bbe25c5a76e186efb410f56291bec4b8939a40f80228c153464
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential meson ninja-build cmake nasm pkg-config curl ca-certificates git xz-utils \
@@ -45,8 +45,8 @@ ARG ZLIB_NG_VERSION=2.3.3
 ARG ZLIB_NG_SHA256=f9c65aa9c852eb8255b636fd9f07ce1c406f061ec19a2e7d508b318ca0c907d1
 ARG LIBPNG_VERSION=1.6.59
 ARG LIBPNG_SHA256=d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389
-ARG LIBJPEG_TURBO_VERSION=3.2.0
-ARG LIBJPEG_TURBO_SHA256=6f30092cef9fb839779646608f4ee14ae3cbac989c47fa05e841b0841f09878e
+ARG LIBJPEG_TURBO_VERSION=3.2.2
+ARG LIBJPEG_TURBO_SHA256=6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a
 
 RUN echo /usr/local/lib > /etc/ld.so.conf.d/00-local.conf \
     && cmake_install() { \
@@ -84,13 +84,13 @@ RUN curl -fsSL -o /tmp/vips.tar.xz \
          -Dimagequant=enabled -Dhighway=enabled -Dmodules=disabled \
          -Dmagick=disabled -Dpoppler=disabled -Dpdfium=disabled -Drsvg=disabled \
          -Draw=disabled -Dopenslide=disabled -Dopenexr=disabled -Dcfitsio=disabled \
-         -Dmatio=disabled -Dnifti=disabled -Dppm=false -Danalyze=false -Dradiance=false \
+         -Dmatio=disabled -Dnifti=disabled -Dppm=false -Dqoi=false -Danalyze=false -Dradiance=false \
     && meson compile -C build \
     && meson install -C build \
     && ldconfig \
     && vips -l | grep -q jxlload \
     && ! ldd /usr/local/lib/libvips.so.42 | grep -E 'lib(z|png16|jpeg)\.so' | grep -v ' /usr/local/lib/' \
-    && ! vips -l | grep -Eq 'svgload|magickload|pdfload|dcrawload|ppmload' \
+    && ! vips -l | grep -Eq 'svgload|magickload|pdfload|dcrawload|ppmload|qoiload' \
     && rm -rf /tmp/vips*
 
 # The Debian packages the runtime image needs for libvips' shared libraries.

@@ -34,9 +34,9 @@ jobs:
       MISE_EXEC_AUTO_INSTALL: "false"
       MIX_ENV: dev
       VIX_COMPILATION_MODE: PLATFORM_PROVIDED_LIBVIPS
-      VIPS_VERSION: "8.18.7"
+      VIPS_VERSION: "8.19.0"
       # Upstream SHA256 of vips-${VIPS_VERSION}.tar.xz (release .sha256sum asset).
-      VIPS_SHA256: "5baaead3b0bb20ffdb9e9ff09aa9fda08620923df77b63b436654cb5e0b3bf94"
+      VIPS_SHA256: "a2eb91459bd12bbe25c5a76e186efb410f56291bec4b8939a40f80228c153464"
       VIPS_PREFIX: ${{ github.workspace }}/.vips
       PKG_CONFIG_PATH: ${{ github.workspace }}/.vips/lib/pkgconfig
       LD_LIBRARY_PATH: ${{ github.workspace }}/.vips/lib
@@ -59,7 +59,7 @@ jobs:
           # name the release. Remove once mise maps ubuntu26 itself
           # (linux_precompiled_os_version in src/plugins/core/erlang.rs).
           echo "MISE_ERLANG_PRECOMPILED_OS=${ImageOS/ubuntu/ubuntu-}.04" >> "$GITHUB_ENV"
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@bc30249b41c81d3b2b854c6d75811b645312ae9f # v5.9.1
         with:
           install_args: erlang elixir rust
       - name: Install libvips build and runtime dependencies

@@ -9,6 +9,9 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The server accepts request headers of up to 32,768 bytes each, instead of
   10,000. A longer header still gets a `431` response.
+- The Docker images use libvips 8.19.0 for image processing and
+  libjpeg-turbo 3.2.2 for JPEG decoding and encoding. Sharp edges in
+  enlarged images can look slightly different.
 
 ### Security
 

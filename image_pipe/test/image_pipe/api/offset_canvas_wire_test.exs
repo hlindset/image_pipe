@@ -9,6 +9,7 @@ defmodule ImagePipe.API.OffsetCanvasWireTest do
   alias ImagePipe.Test.OrientedFrameOrigin
   alias ImagePipe.Test.PlugFixture.CountingOriginImage
   alias Vix.Vips.Image, as: VipsImage
+  alias Vix.Vips.Operation
 
   @placement_source Path.expand(
                       "../../support/image_pipe/test/sources/placement.png",
@@ -179,6 +180,25 @@ defmodule ImagePipe.API.OffsetCanvasWireTest do
     assert rgb(Image.get_pixel!(output, 20, 2)) == [220, 30, 40]
   end
 
+  test "contain, cover and extend centre the same enlarged pixels" do
+    png = File.read!("test/support/image_pipe/test/sources/small.png")
+    origin = png_origin(png)
+
+    # All three requests scale the 120×90 source to 400×300. Compare with
+    # the installed libvips so a change in sampling can't hide a crop error.
+    {:ok, resized} = Operation.resize(Image.from_binary!(png), 400 / 120)
+    {:ok, extended} = Operation.embed(Image.add_alpha!(resized, :opaque), 0, 50, 400, 400)
+
+    assert_same_pixels(image("w=400/h=400/fit=contain/enlarge", origin), resized)
+
+    assert_same_pixels(
+      image("w=300/h=300/fit=cover/enlarge", origin),
+      Image.crop!(resized, 50, 0, 300, 300)
+    )
+
+    assert_same_pixels(image("w=400/h=400/enlarge/extend/fit=contain", origin), extended)
+  end
+
   test "zoom changes the resize but not the box canvas" do
     origin = png_origin(solid_source(40, 20, [220, 30, 40]))
     output = image("w=40/h=30/zoom=0.5/enlarge/extend", origin)
@@ -319,7 +339,8 @@ defmodule ImagePipe.API.OffsetCanvasWireTest do
 
   defp assert_same_pixels(actual, expected) do
     assert dimensions(actual) == dimensions(expected)
-    assert VipsImage.write_to_binary(actual) == VipsImage.write_to_binary(expected)
+    assert {:ok, pixels} = VipsImage.write_to_binary(expected)
+    assert {:ok, ^pixels} = VipsImage.write_to_binary(actual)
   end
 
   defp dimensions(image), do: {Image.width(image), Image.height(image)}
